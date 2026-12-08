@@ -43,6 +43,7 @@ and tells you what to fix.
 |---|---|
 | [INSTALL.md](INSTALL.md) | installing, updating, settings, troubleshooting |
 | [docs/configuration.md](docs/configuration.md) | every configuration file, and which ones to leave alone |
+| [docs/checks.md](docs/checks.md) | all 97 checks: what each detects, its RFCs, where its code is, and how the set grew |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | how the code works, adding checks and RFCs |
 | [docs/corpus.md](docs/corpus.md) | which RFCs are in the knowledge base, and why |
 
@@ -348,7 +349,7 @@ The ones that matter most in practice:
 - **Interworking** — a Q.850 cause in Reason that neither RFC 3398 table maps to the
   SIP response code.
 
-`kb.py check --category media` lists any category in full.
+`kb.py check --category media` lists any category in full; [docs/checks.md](docs/checks.md) lists every check with its citations and code.
 
 ## Tests
 
