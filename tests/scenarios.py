@@ -299,13 +299,14 @@ def reinvite_before_answer(path: pathlib.Path = DATA / "earlyreinvite.pcap"
     b.sip(8.05, CALLEE, CALLER, response(200, "OK", cid, cseq=3, method="BYE",
                                          branch="z9hG4bK-bye-1"))
     # The second INVITE never gets its own final response, which is the point:
-    # a re-INVITE in an early dialog leaves both transactions unresolved.
-    return b.write(path), {"SIP-REINVITE-IN-EARLY-DIALOG"}
+    # a re-INVITE in an early dialog leaves both transactions unresolved. Its SDP is
+    # also a second offer while the first is unanswered (RFC 3264 section 4).
+    return b.write(path), {"SIP-REINVITE-IN-EARLY-DIALOG", "SDP-OFFER-WHILE-PENDING"}
 
 
 def update_refused(path: pathlib.Path = DATA / "updatemissing.pcap"
                    ) -> tuple[pathlib.Path, set[str]]:
-    """Hold during an early dialog, done correctly, against a peer that lacks UPDATE."""
+    """Hold during an early dialog with UPDATE, against a peer that lacks UPDATE."""
     b = Builder()
     cid = "update-1@example.net"
     b.sip(0.0, CALLER, CALLEE, invite(cid, body=sdp(CALLER, CALLER_MEDIA)))
@@ -328,9 +329,11 @@ def update_refused(path: pathlib.Path = DATA / "updatemissing.pcap"
     b.sip(7.0, CALLER, CALLEE, request("BYE", cid, cseq=3, branch="z9hG4bK-bye-1"))
     b.sip(7.05, CALLEE, CALLER, response(200, "OK", cid, cseq=3, method="BYE",
                                          branch="z9hG4bK-bye-1"))
-    # Two true statements about one trace: the UA sent an UPDATE the peer never
-    # advertised, and that transaction then failed. The 405 is the second.
-    return b.write(path), {"SIP-UPDATE-NOT-SUPPORTED", "SIP-NON-INVITE-FAILED"}
+    # Three true statements about one trace: the UA sent an UPDATE the peer never
+    # advertised, that transaction then failed (the 405), and its SDP was a new offer
+    # while the INVITE's offer had no answer yet, since the 180 carried none.
+    return b.write(path), {"SIP-UPDATE-NOT-SUPPORTED", "SIP-NON-INVITE-FAILED",
+                           "SDP-OFFER-WHILE-PENDING"}
 
 
 def require_rejected(path: pathlib.Path = DATA / "badextension.pcap"
@@ -906,3 +909,8 @@ ALL = [clean_call, missing_ack, nat_private, codec_mismatch, auth_loop, invite_t
 from .scenarios_standards import ALL as _STANDARDS  # noqa: E402
 
 ALL += _STANDARDS
+
+# The checks built from the 2026-12-08 rule review (ingest/candidates.py).
+from .scenarios_rules import ALL as _RULES  # noqa: E402
+
+ALL += _RULES

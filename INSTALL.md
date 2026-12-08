@@ -91,7 +91,7 @@ Open **http://localhost:8080** in your browser. At the bottom of the sidebar you
 should read:
 
 ```
-99 checks · 11,096 RFC sections
+137 checks · 11,096 RFC sections
 ```
 
 > **"knowledge base unreachable" instead?** The database is still loading (about ten

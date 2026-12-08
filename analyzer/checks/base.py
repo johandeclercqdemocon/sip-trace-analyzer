@@ -5,7 +5,12 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from ..message import Message
-from ..model import Call, Dialog, RtpStream  # noqa: F401  (Dialog re-exported for checks)
+from ..model import (  # noqa: F401  (Dialog re-exported for checks)
+    Call,
+    Dialog,
+    RtpStream,
+    Transaction,
+)
 from ..readers import Trace
 
 T1 = 0.5                    # RFC 3261 Table 4
@@ -108,3 +113,44 @@ def run_all(ctx: Context, only: set[str] | None = None) -> list[Finding]:
         out.extend(fn(ctx))
     out.sort(key=Finding.sort_key)
     return out
+
+
+# ---------------------------------------------------------------- shared helpers
+# The check modules may import only from base (and the analyzer package): the
+# database copy (analyzer/dblogic.py) runs them one by one in name order.
+def _tokens(m: Message, name: str) -> set[str]:
+    """Every comma-separated token of a header, lower-cased, parameters dropped."""
+    out: set[str] = set()
+    for value in m.all(name):
+        for tok in value.split(","):
+            tok = tok.split(";")[0].strip().lower()
+            if tok:
+                out.add(tok)
+    return out
+
+
+def _txn_of(call: Call, m: Message) -> Transaction | None:
+    for t in call.transactions:
+        if m in t.requests or m in t.responses or m in t.acks:
+            return t
+    return None
+
+
+def _request_of(call: Call, r: Message) -> Message | None:
+    t = _txn_of(call, r)
+    return t.request if t is not None else None
+
+
+def _report(check_id: str, call: Call, problems: list[tuple[str, list[Message]]],
+            tail: str = "") -> Iterable[Finding]:
+    """One finding per call: every distinct problem, evidence from the first three."""
+    if not problems:
+        return
+    seen: dict[str, list[Message]] = {}
+    for text, msgs in problems:
+        seen.setdefault(text, msgs)
+    msgs: list[Message] = []
+    for ms in seen.values():
+        msgs += [m for m in ms if m not in msgs]
+    msgs.sort(key=lambda m: (m.timestamp, m.frame))
+    yield finding(check_id, call, "; ".join(seen) + (f". {tail}" if tail else ""), *msgs[:3])

@@ -75,6 +75,7 @@ or a rule the RFC corpus made checkable. From the git history:
 | 2026-10-21 | 71 | IP fragments missing from a capture |
 | 2026-12-08 | 97 | on the 303-RFC corpus: 10 IANA registry, 11 WebRTC, 4 STIR/SHAKEN, 1 Q.850 |
 | 2026-12-08 | 99 | mandatory header fields of every request and response, read from the RFCs' own header tables |
+| 2026-12-08 | 137 | the rule review's candidates, all three tiers: ACK/CANCEL matching, offer/answer state, AMR, SDES, simulcast, session timers, PUBLISH, INFO packages, IMS headers and more, plus codec names against the IANA registry |
 
 New checks come from reading the RFC rules a capture can show. How those rules are
 selected, every candidate check found in them, and what was decided about each is in

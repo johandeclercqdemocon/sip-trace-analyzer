@@ -1222,19 +1222,24 @@ CHECKS: list[tuple] = [
      "a=group refers to media that does not exist, or media lacks a=mid",
      "BUNDLE (or any grouping) is not applied: separate ports per media, failing behind NATs or firewalls "
      "that only opened one.",
-     "With an a=group line present, an m= line without a=mid, or a group tag that matches no m= line's mid.",
-     ["mid attributes stripped by an intermediary", "m= lines renumbered without updating the group"],
-     "Keep a=mid on every m= line and keep the group's tags in step with them.",
-     ["RFC5888#6"], "high"),
+     "With an a=group line present, an m= line without a=mid, a group tag that matches no m= line's "
+     "mid, or a mid in more than one BUNDLE group.",
+     ["mid attributes stripped by an intermediary", "m= lines renumbered without updating the group",
+      "a gateway adding its own BUNDLE group next to the browser's"],
+     "Keep a=mid on every m= line, keep the group's tags in step with them, and put each m= "
+     "line in one BUNDLE group at most.",
+     ["RFC5888#6", "RFC9143#5"], "high"),
 
     ("SDP-BUNDLE-ANSWER-INCONSISTENT", "webrtc", "major",
      "Answer's BUNDLE group breaks the answer rules",
      "Media in the bundle that one side considers rejected, or a bundle the offerer cannot map.",
      "The answer's group:BUNDLE contains a mid not in the offer's group, a mid whose m= line has port 0, "
-     "or the answer contains a=bundle-only.",
-     ["answerer rejecting media but leaving it in the group", "answerer copying bundle-only from the offer"],
-     "A rejected m= section leaves the group and gets port 0; bundle-only appears only in offers.",
-     ["RFC9143#7.3.1", "RFC9143#7.3.3"], "high"),
+     "the answer contains a=bundle-only, or a bundled m= section of the answer carries a=rtcp.",
+     ["answerer rejecting media but leaving it in the group", "answerer copying bundle-only from the offer",
+      "an answerer keeping its non-bundled RTCP port line"],
+     "A rejected m= section leaves the group and gets port 0; bundle-only appears only in offers; "
+     "bundled m= sections of an answer carry no a=rtcp.",
+     ["RFC9143#7.3.1", "RFC9143#7.3.3", "RFC9143#9.3.1.2"], "high"),
 
     ("SDP-BUNDLE-MUX-VIOLATION", "webrtc", "minor",
      "Bundled media sections disagree on an IDENTICAL attribute",
@@ -1333,6 +1338,397 @@ CHECKS: list[tuple] = [
      ["gateway with a non-default cause mapping", "cause copied from another call leg"],
      "Align the gateway's cause mapping with RFC 3398, or document the deliberate deviation.",
      ["RFC3398#7.2.4.1", "RFC3398#8.2.6.1", "RFC6432#3"], "medium"),
+
+    # ------------------------------------------------------------ 2026-12-08 rule review
+    # Each entry below is a candidate of ingest/candidates.py, built; see docs/candidates.md.
+    ("SIP-ACK-MISMATCH", "signalling", "major",
+     "ACK that does not match the INVITE it acknowledges",
+     "The UAS keeps retransmitting its error response until Timer H fires, about 32 seconds; "
+     "the caller sees the failure but the callee's side looks hung.",
+     "An ACK for a non-2xx whose Call-ID, From, Request-URI, CSeq number or Via differ from the "
+     "INVITE, or whose To tag differs from the response; an ACK whose branch matches no INVITE "
+     "but whose CSeq does; Require in an ACK for a non-2xx, or new Require values in an ACK for "
+     "a 2xx.",
+     ["a B2BUA building the ACK from its own leg's state", "an SBC rewriting the Request-URI "
+      "of the ACK but not of the INVITE", "a UAC incrementing CSeq for the ACK"],
+     "The client transaction must build the ACK for a non-2xx from the INVITE itself: same "
+     "Request-URI, Call-ID, From, CSeq number and top Via, To from the response.",
+     ["RFC3261#17.1.1.3", "RFC3261#8.2.2.3"], "high"),
+
+    ("SIP-CANCEL-MISMATCH", "signalling", "major",
+     "CANCEL that does not match the INVITE it cancels",
+     "The CANCEL gets 481 Call/Transaction Does Not Exist and the phone keeps ringing after the "
+     "caller hung up.",
+     "A CANCEL whose Request-URI, Call-ID, To, From, CSeq number, Via or Route differ from the "
+     "INVITE with the same branch, or that carries Require or Proxy-Require; a CANCEL whose "
+     "branch matches no INVITE although its CSeq does.",
+     ["a UA building CANCEL from the dialog state instead of the INVITE",
+      "a proxy rewriting the INVITE's Request-URI after it was sent and using the new one"],
+     "Build the CANCEL as a copy of the INVITE's Request-URI, Call-ID, To, From, CSeq number, "
+     "top Via and Route, with method CANCEL and no Require.",
+     ["RFC3261#9.1"], "high"),
+
+    ("SIP-SIPS-CONTACT-DOWNGRADE", "signalling", "major",
+     "Plain sip: Contact on a SIPS request or its dialog-forming response",
+     "Nothing fails at first; requests later in the dialog (re-INVITE, BYE) are sent to the "
+     "plain sip: Contact, possibly without TLS, contrary to what the caller asked for.",
+     "A request whose Request-URI or top Route is a SIPS URI with a Contact that is not, or a "
+     "dialog-forming response (101-299) to such a request whose Contact is not.",
+     ["a UA with one Contact template for every transport", "an SBC terminating TLS and "
+      "regenerating the Contact"],
+     "When the request is SIPS, put a SIPS URI in Contact, in the request and in the response.",
+     ["RFC3261#8.1.1.8", "RFC3261#12.1.1", "RFC3261#12.1.2"], "high"),
+
+    ("SIP-REGISTER-MALFORMED", "registration", "major",
+     "REGISTER or its response breaks the registration rules",
+     "Registrations rejected with 400, bindings removed unexpectedly, or a UA that does not "
+     "know which bindings it holds.",
+     "A REGISTER Request-URI with a user part; Contact: * together with other contacts or "
+     "without Expires: 0; Record-Route in a response to REGISTER; a 200 to a REGISTER that "
+     "added a binding with no Contact, or a Contact without an expires parameter.",
+     ["provisioning that copies the AOR into the registrar URI", "a registrar answering "
+      "from a generic template", "a proxy Record-Routing REGISTER"],
+     "Send REGISTER to sip:domain; use Contact: * only alone with Expires: 0; list every "
+     "binding, each with expires, in the 200.",
+     ["RFC3261#10.2", "RFC3261#10.2.2", "RFC3261#10.3"], "high"),
+
+    ("SIP-DUPLICATE-PARAMETER", "signalling", "minor",
+     "Same parameter twice in one URI or header value",
+     "Elements disagree on the value: one takes the first tag or transport, another the last, "
+     "and dialogs or routes stop matching.",
+     "A parameter name that occurs more than once in the URI or in the header parameters of a "
+     "Request-URI, From, To, Contact, Via, Route, Record-Route, Refer-To, P-Asserted-Identity, "
+     "Path or Service-Route value.",
+     ["header manipulation rules appending a parameter that is already there",
+      "an SBC adding its own tag or transport"],
+     "Replace the parameter instead of appending it.",
+     ["RFC3261#19.1.1", "RFC3261#7.3.1"], "high"),
+
+    ("SDP-AMR-PARAMS-CHANGED", "media", "major",
+     "AMR or AMR-WB answer changes the offer's framing parameters",
+     "One-way or garbled audio on mobile and IMS interconnects: one end sends octet-aligned "
+     "frames, the other expects bandwidth-efficient ones.",
+     "For an AMR or AMR-WB payload type in both offer and answer: octet-align, crc, "
+     "robust-sorting, interleaving, mode-change-period/capability/neighbor or max-red differ "
+     "(absent counts as the default), or the answer changes an offered mode-set.",
+     ["a gateway that always answers its own AMR profile",
+      "an SBC transcoding one leg and not rewriting the fmtp"],
+     "Answer with the offer's AMR parameters unchanged, or remove the payload type.",
+     ["RFC4867#8.3.1"], "high"),
+
+    ("SDP-CRYPTO-INVALID", "media", "major",
+     "SDES a=crypto lines that cannot be negotiated",
+     "No SRTP: the call connects with no audio, or the far end rejects the offer with 488.",
+     "Two a=crypto lines with the same tag in one m= section; an answer with more than one "
+     "crypto line, with a tag the offer did not use, or with another suite than the offer's "
+     "line of that tag; a=crypto together with k= or a=keymgt.",
+     ["an SBC adding its own crypto lines to the offer", "an answerer echoing all offered "
+      "lines"],
+     "Give each offered crypto line its own tag; answer with exactly one, using the offered "
+     "tag and suite.",
+     ["RFC4568#5.1.1", "RFC4568#5.1.2", "RFC4568#7.5"], "high"),
+
+    ("SDP-CODEC-UNREGISTERED", "registry", "minor",
+     "Codec name in a=rtpmap that is not a registered media type, or at the wrong rate",
+     "The peer does not recognise the codec and drops it from the answer, or negotiates it "
+     "and decodes at the wrong clock rate.",
+     "An a=rtpmap encoding name that is not a registered subtype of the m= line's media type "
+     "(IANA RTP Payload Format Media Types, and the Media Types registry when fetched); a clock "
+     "rate other than the one the registry gives; opus written other than opus/48000/2. Names "
+     "real stacks use without registration (analyzer.registry VENDOR) are not reported.",
+     ["vendor spellings such as G729a or G.722", "opus written with its sampling rate",
+      "G722/16000 instead of G722/8000"],
+     "Use the registered name and clock rate; express codec options in a=fmtp.",
+     ["RFC8866#6.6", "RFC3551#3", "RFC7587#7"], "high"),
+
+    ("SDP-OFFER-WHILE-PENDING", "media", "major",
+     "New offer while an earlier offer in the dialog is unanswered",
+     "Hold or codec changes that take effect on one side only; 491 or 500 responses; media "
+     "that stops after a re-INVITE or UPDATE.",
+     "An INVITE or UPDATE with SDP sent, by either side, after another INVITE or UPDATE with "
+     "SDP in the same dialog and before that offer's answer (a reliable provisional with SDP "
+     "or the final response), and not itself refused with 491 or 500. The same request seen "
+     "on another hop is not counted.",
+     ["a UA sending hold (UPDATE) while ringing, before the 183 or 200 answered",
+      "a B2BUA forwarding a re-INVITE without waiting for the previous transaction"],
+     "Wait for the answer before sending a new offer; during an early dialog without a "
+     "reliable answer there is no way to change the session yet.",
+     ["RFC3264#4", "RFC6337#4", "RFC3311#5.2"], "high"),
+
+    ("SDP-PAYLOAD-MAPPING-CHANGED", "media", "major",
+     "Dynamic payload type rebound to another codec within the session",
+     "Audio becomes noise or silence after a re-INVITE: packets with that number are decoded "
+     "with the codec of the old mapping.",
+     "In one dialog and one m= line (as long as its media type stays the same), a dynamic "
+     "payload type (96-127) whose a=rtpmap names a different codec or clock rate than it did "
+     "earlier, in any offer or answer from either side.",
+     ["a B2BUA renumbering payload types per transaction", "a UA allocating dynamic numbers "
+      "afresh for each offer"],
+     "Once a dynamic number is bound to a codec, keep it bound for the session.",
+     ["RFC3264#8.3.2"], "high"),
+
+    ("SDP-MLINE-REMOVED", "media", "major",
+     "Re-offer with fewer m= lines than the previous SDP",
+     "The re-INVITE is rejected (488), or the far end matches the remaining m= lines to the "
+     "wrong streams.",
+     "Within a dialog, an SDP with fewer m= lines than the previous SDP from the same origin "
+     "(o= line).",
+     ["a UA dropping a stopped video stream from the SDP instead of setting port 0"],
+     "Keep every m= line; disable a stream with port 0.",
+     ["RFC3264#8"], "high"),
+
+    ("SDP-ANSWER-FORMAT-NOT-OFFERED", "media", "major",
+     "Answer lists formats the offer did not, or dynamic payload types without rtpmap",
+     "The offerer cannot decode what the answerer may now send, or ignores the answer.",
+     "For each accepted m= line of an answer, a codec (by name and rate, or static number) that "
+     "no payload type of the offer's m= line has, a non-RTP format the offer did not list, or "
+     "a dynamic payload type with no a=rtpmap.",
+     ["an answerer returning its full capability list", "an SBC appending its own codecs"],
+     "Answer with a subset of the offered formats, with rtpmap for each dynamic one.",
+     ["RFC3264#6.1"], "high"),
+
+    ("SDP-RTCP-MUX-UNOFFERED", "webrtc", "major",
+     "rtcp-mux in an answer whose offer did not ask for it",
+     "The offerer still expects RTCP on RTP port + 1 and the answerer sends it on the RTP port: "
+     "no RTCP, then freezes or bitrate collapse on video.",
+     "An accepted m= line with a=rtcp-mux in the answer and not in the offer, unless the offer "
+     "bundles it with an m= line that has a=rtcp-mux.",
+     ["a WebRTC gateway answering with browser defaults"],
+     "Only answer a=rtcp-mux when the offer has it.",
+     ["RFC8035#3.1", "RFC5761#5.1.1"], "high"),
+
+    ("SDP-SIMULCAST-ANSWER-INVALID", "webrtc", "major",
+     "Simulcast or rid answer that does not mirror the offer",
+     "Only one video layer flows, or none: the browser and the SFU disagree on who sends which "
+     "rid.",
+     "An answer a=rid not in the offer or not in the reversed direction; an answer a=simulcast "
+     "without one in the offer, with a direction that is not the reverse of an offered one, or "
+     "with rid-ids the offer did not list for it.",
+     ["an SFU copying the offer's simulcast line instead of reversing it"],
+     "Reverse send and recv in the answer and only keep offered rid-ids.",
+     ["RFC8853#5.3.2", "RFC8851#6.3"], "high"),
+
+    ("SIP-SESSION-TIMER-INVALID", "timer", "major",
+     "Session-Expires values that break RFC 4028",
+     "Calls dropped by a session timer much earlier or later than expected, or never refreshed "
+     "because neither side thinks it is the refresher.",
+     "A 2xx to INVITE or UPDATE whose Session-Expires is below the request's Min-SE (or 90 s), "
+     "higher than the request's Session-Expires, or without a refresher parameter; a 422 with "
+     "Min-SE below 90.",
+     ["a UAS applying its own session interval", "a B2BUA stripping the refresher parameter"],
+     "In the 2xx, keep or lower the requested interval, never below Min-SE, and always say "
+     "refresher=uac or uas.",
+     ["RFC4028#9", "RFC4028#8.1"], "high"),
+
+    ("SIP-BYE-STATE-INVALID", "signalling", "minor",
+     "BYE from the callee on an early dialog or before the ACK",
+     "Calls cut off right after answer, or a 481 to the BYE; the caller may never see the "
+     "call as ended.",
+     "A BYE from the callee's side (its From tag is the dialog's callee tag) before any 2xx, "
+     "or after the 2xx but before the ACK and before the 2xx transaction could have timed out "
+     "(32 seconds).",
+     ["a UAS hanging up immediately after answering (auto-answer, IVR)",
+      "an application server sending BYE instead of a final response"],
+     "On an early dialog answer the INVITE with a final response; after 2xx wait for the ACK "
+     "(or 64*T1) before sending BYE.",
+     ["RFC3261#15"], "high"),
+
+    ("SIP-NON-INVITE-PROVISIONAL", "signalling", "minor",
+     "Provisional other than 100 to a non-INVITE request",
+     "Mostly harmless, but a client may treat 18x to OPTIONS or MESSAGE as success or reset its "
+     "timers wrongly.",
+     "A 101-199 response whose CSeq method is not INVITE.",
+     ["a stack reusing its INVITE response logic"],
+     "Send only 100 Trying, if anything, before a non-INVITE final response.",
+     ["RFC4320#4.1"], "high"),
+
+    ("SIP-100REL-UNSOLICITED", "interop", "minor",
+     "Reliable provisional to an INVITE that did not offer 100rel",
+     "The UAC ignores Require: 100rel, sends no PRACK, and the UAS retransmits the 18x and may "
+     "fail the call.",
+     "A 101-199 response with Require: 100rel to an INVITE that listed 100rel in neither "
+     "Supported nor Require.",
+     ["a UAS configured to always send 18x reliably"],
+     "Send provisionals reliably only when the INVITE supports or requires 100rel.",
+     ["RFC3262#3"], "high"),
+
+    ("SIP-OPTION-TAG-MISPLACED", "interop", "minor",
+     "Option tag in a Require or response where its RFC forbids it",
+     "The request is rejected with 420, or an extension is assumed that the peer never agreed.",
+     "Require: 100rel in a request other than INVITE; Require: explicitsub or nosub outside a "
+     "REFER, or in a response other than 200/421 to REFER; a 199 response listing 199 in "
+     "Supported, Require or Proxy-Require; a 199 sent although the INVITE did not support it.",
+     ["a stack adding its full Require list to every request"],
+     "Use each option tag only where its RFC allows it.",
+     ["RFC3262#4", "RFC6228#5", "RFC7614#6"], "high"),
+
+    ("SIP-OVERLAP-500-NO-RETRY-AFTER", "signalling", "minor",
+     "500 to an overlapping INVITE or UPDATE without Retry-After",
+     "The client retries immediately and hits the same overlap, or gives up on the change.",
+     "A 500 to an in-dialog INVITE or UPDATE sent while another INVITE or UPDATE of the same "
+     "dialog was still pending, without Retry-After.",
+     ["a UAS refusing overlaps with a generic 500"],
+     "Add Retry-After with a random value between 0 and 10 seconds.",
+     ["RFC3261#14.2", "RFC3311#5.2"], "high"),
+
+    ("SIP-PUBLISH-INVALID", "signalling", "minor",
+     "PUBLISH whose body and SIP-If-Match contradict its purpose",
+     "Presence or dialog state that never appears, or is not removed.",
+     "A PUBLISH with more than one SIP-If-Match; an initial PUBLISH (no SIP-If-Match) without "
+     "a body; a removal (Expires: 0 with SIP-If-Match) that carries a body.",
+     ["an EPA sending its refresh logic for the initial publication"],
+     "Initial PUBLISH: body, no SIP-If-Match. Refresh: SIP-If-Match, no body. Removal: "
+     "Expires 0, SIP-If-Match, no body.",
+     ["RFC3903#4.1", "RFC3903#4.2", "RFC3903#4.5"], "high"),
+
+    ("SIP-REPLACES-INVALID", "signalling", "minor",
+     "Replaces or Join header that cannot match a dialog",
+     "Attended transfer or call pickup fails with 400 or 481.",
+     "A Replaces or Join header in a request other than INVITE, more than one in a request, or "
+     "a value without exactly one to-tag and one from-tag.",
+     ["a transfer target building Replaces from an incomplete Refer-To"],
+     "Send one Replaces (or Join) in an INVITE, with both tags of the dialog to replace.",
+     ["RFC3891#3", "RFC3891#6.1", "RFC3911#4"], "high"),
+
+    ("SDP-PORT-ZERO-CANDIDATES", "webrtc", "minor",
+     "ICE attributes in an m= section that must not have them",
+     "Usually harmless, but a strict ICE agent may start checks for a stream that was "
+     "rejected, or reject the SDP.",
+     "A rejected m= section (port 0, not bundle-only) that lists candidates, or a bundle-only "
+     "section with its own ice-ufrag or ice-pwd.",
+     ["a gateway templating ICE attributes into every m= section"],
+     "Drop ICE attributes from rejected and bundle-only m= sections.",
+     ["RFC8839#4.4.1.1.2", "RFC9429#5.2.1"], "high"),
+
+    ("SDP-ICE-ZERO-ADDRESS-HOLD", "webrtc", "minor",
+     "ICE endpoint holding by moving a stream to c=0.0.0.0",
+     "The ICE session is torn down; resuming needs an ICE restart and media returns late or "
+     "not at all.",
+     "A re-offer in an ICE session whose m= section moves from a real address to an unspecified "
+     "c= address on a port other than 9 (the trickle placeholder).",
+     ["a SIP gateway applying RFC 2543 hold to a WebRTC leg"],
+     "Hold with a=sendonly or a=inactive.",
+     ["RFC8839#4.4.1.1.1"], "high"),
+
+    ("SDP-PRECONDITION-NO-REQUIRE", "media", "minor",
+     "Mandatory precondition without Require: precondition",
+     "A UAS without precondition support accepts the call and alerts before QoS is reserved, "
+     "so the callee answers into silence.",
+     "An INVITE or UPDATE whose SDP has a=des with strength mandatory, without precondition in "
+     "Require.",
+     ["an IMS client omitting the Require header outside the IMS core"],
+     "Put precondition in Require whenever a precondition is mandatory.",
+     ["RFC3312#11"], "high"),
+
+    ("SDP-GROUP-PORT-ZERO", "media", "minor",
+     "a=group naming an m= line whose port is zero",
+     "The receiver must ignore the group: lip-sync or flow grouping silently lost.",
+     "A non-BUNDLE a=group line (LS, FID ...) listing the mid of a port-0 m= line.",
+     ["a UA keeping its group line after disabling a stream"],
+     "Remove a disabled m= line's mid from every group.",
+     ["RFC5888#9.2"], "high"),
+
+    ("SDP-OBSOLETE-FIELDS", "media", "info",
+     "SDP with a k= line or an empty s= line",
+     "Strict parsers reject the SDP; most stacks ignore the fields.",
+     "A k= (encryption key) line, or an s= line with no value.",
+     ["old SDP generators", "hand-written templates"],
+     "Drop k=; write s=- when there is no session name.",
+     ["RFC8866#5.12", "RFC8866#5.3"], "high"),
+
+    ("SIP-INFO-PACKAGE-INVALID", "signalling", "minor",
+     "INFO package use that contradicts Recv-Info",
+     "INFO requests rejected with 469 Bad Info Package, so DTMF or state updates sent by INFO "
+     "are lost.",
+     "An INFO naming an Info-Package that the receiver never listed in its Recv-Info (in a "
+     "dialog whose INVITE used Recv-Info), or a response with Recv-Info to a request without.",
+     ["a UA sending INFO packages without checking the peer's Recv-Info"],
+     "Send INFO only for packages the peer listed in Recv-Info.",
+     ["RFC6086#4.2.1", "RFC6086#5.2.3"], "high"),
+
+    ("SIP-MESSAGE-INVALID", "signalling", "minor",
+     "MESSAGE or its 2xx carrying what RFC 3428 forbids",
+     "Mostly tolerated; a strict UA may reject the MESSAGE, and a large one over UDP may be "
+     "fragmented and lost.",
+     "A MESSAGE with Contact; an out-of-dialog MESSAGE over 1300 bytes over UDP; a 2xx to "
+     "MESSAGE with a body or a Contact.",
+     ["a UA treating MESSAGE like INVITE", "an SMS gateway with a generic response template"],
+     "No Contact in MESSAGE or its 2xx, no body in the 2xx, and TCP for large messages.",
+     ["RFC3428#4", "RFC3428#7", "RFC3428#8"], "high"),
+
+    ("SIP-SUBSCRIBE-202", "signalling", "info",
+     "SUBSCRIBE answered with 202 Accepted",
+     "No fault; it marks a notifier written to RFC 3265, which RFC 6665 replaced.",
+     "A 202 response to SUBSCRIBE.",
+     ["an older notifier"],
+     "Answer SUBSCRIBE with 200.",
+     ["RFC6665#8.3.1"], "high"),
+
+    ("SIP-PN-PARAM-MISPLACED", "signalling", "minor",
+     "Push-notification URI parameters outside REGISTER",
+     "The device's push token is disclosed to the other party of the call.",
+     "A pn-* URI parameter other than pn-purr in the Contact of a request other than REGISTER.",
+     ["a mobile client using its registered Contact for every request"],
+     "Send pn-* parameters only in REGISTER.",
+     ["RFC8599#4.1"], "high"),
+
+    ("SIP-BNC-MISUSE", "registration", "minor",
+     "bnc Contact with a user part or user parameter",
+     "The SSP must refuse the registration, so the PBX's number block is unreachable.",
+     "A REGISTER Contact with the bnc parameter that also has a user part or a user= parameter.",
+     ["a SIP-PBX trunk configured with a username in the Contact"],
+     "Register sip:host;bnc with no user part.",
+     ["RFC6140#5.1", "RFC6140#5.3"], "high"),
+
+    ("SIP-TRANSPORT-TLS-PARAM", "transport", "minor",
+     "transport=tls URI parameter",
+     "Elements disagree whether TLS is required; some fall back to plain TCP.",
+     "transport=tls in a Request-URI, Contact, Route or Record-Route.",
+     ["old configuration from before RFC 3261"],
+     "Use a sips: URI (with transport=tcp if needed).",
+     ["RFC5630#5.1.1"], "high"),
+
+    ("SIP-IMS-HEADER-MISUSE", "interop", "minor",
+     "IMS P-header where its RFC forbids it",
+     "The IMS core misroutes or rejects the request, or applies the wrong session case.",
+     "P-Called-Party-ID in a REGISTER; more than one P-Served-User value in a message.",
+     ["an application server copying headers between legs"],
+     "Remove P-Called-Party-ID from REGISTER; send one P-Served-User.",
+     ["RFC7315#4.2.2.1", "RFC7315#4.2.2.2", "RFC8498#5"], "high"),
+
+    ("SIP-GEOLOCATION-ROUTING-INVALID", "interop", "minor",
+     "Geolocation-Routing repeated or empty",
+     "Intermediaries cannot tell whether they may route on the location; emergency calls may "
+     "be routed without it.",
+     "A request with Geolocation-Routing more than once, or with no value.",
+     ["header manipulation adding a second value"],
+     "Send at most one Geolocation-Routing with yes or no.",
+     ["RFC6442#4.2.1"], "high"),
+
+    ("SDP-DCMAP-INVALID", "webrtc", "minor",
+     "a=dcmap with both max-retr and max-time",
+     "The receiver must reject the offer, or fail the answer: no data channel.",
+     "An a=dcmap value with both max-retr and max-time.",
+     ["a client mapping both reliability options from its API"],
+     "Use either max-retr or max-time.",
+     ["RFC8864#6.2"], "high"),
+
+    ("SDP-RTT-MIXER-UNOFFERED", "media", "minor",
+     "rtt-mixer in an answer whose offer did not have it",
+     "The offerer receives multiparty real-time text in a format it did not ask for.",
+     "An answer m= section or session with a=rtt-mixer where the offer had none.",
+     ["a conference focus always answering with rtt-mixer"],
+     "Answer rtt-mixer only when offered.",
+     ["RFC9071#2.3.2"], "high"),
+
+    ("SIP-CSEQ-NOT-CONTIGUOUS", "signalling", "info",
+     "In-dialog CSeq that jumps by more than one",
+     "Usually none; it shows requests missing from the capture, or a sender skipping numbers.",
+     "Requests within one dialog, from one side, other than ACK and CANCEL, whose CSeq numbers "
+     "go up by more than one.",
+     ["requests sent on a path the capture does not see", "a UA reserving numbers"],
+     "Check the capture covers every path; otherwise increment CSeq by one per request.",
+     ["RFC3261#12.2.1.1"], "low"),
 ]
 
 # ---------------------------------------------------------------- interop lore
@@ -1421,4 +1817,12 @@ NOTES: list[tuple] = [
      "instance id) and line (Snom, Yealink: which line registered) are vendor parameters. Registrars "
      "store them opaquely as part of the binding; nothing routes on them.",
      ["RFC3261#19.1.1"], "vendor: softphones and desk phones"),
+
+    ("codecs", "Codec names in a=rtpmap that no IANA media type registers: audio/isac and audio/silk "
+     "(iSAC and SILK, Google's and Skype's own codecs, still offered by older WebRTC and Skype for "
+     "Business stacks) and audio/multiopus (Chrome's surround Opus). SDP-CODEC-UNREGISTERED does not report them. EVS, H265 and H266 are "
+     "registered media types missing from the IANA RTP Payload Format Media Types registry, which "
+     "was closed in favour of the full Media Types registry; fetch iana/media-types.xml (make corpus) "
+     "for the complete list.",
+     ["RFC8866#6.6", "RFC3551#3"], "vendor: browsers and softphones"),
 ]
