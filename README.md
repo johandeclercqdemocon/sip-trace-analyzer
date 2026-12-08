@@ -1,48 +1,103 @@
 # SIP Trace Analyzer
 
-A bot that reads SIP traces and tells you what is wrong with them, deterministically
-and with an RFC citation behind every finding.
+Give it a SIP capture; it tells you what is wrong with each call, and which RFC
+section says so.
 
-Two parts: a **knowledge base** distilled from the RFCs into Postgres, and an
-**analyser** that reconstructs calls from a capture and runs 97 checks against them.
+- **97 checks** covering SIP signalling, SDP offer/answer, RTP media, NAT,
+  authentication, WebRTC (ICE, DTLS, BUNDLE), STIR/SHAKEN caller identity, and PSTN
+  interworking.
+- **A knowledge base of 303 RFCs** (SIP, SDP, RTP, WebRTC: 11,096 sections and
+  18,229 MUST/SHOULD/MAY rules) plus the IANA SIP, SDP, RTP and event-package
+  registries. **Every finding cites the sections behind it**, and every citation is
+  checked against that text when the knowledge base loads.
+- **Deterministic and local.** The same capture always gives the same findings. No AI
+  model is involved in the analysis, and nothing leaves your computer unless you press
+  the optional Consult button.
 
-No model inference anywhere in the pipeline.
+Reads pcap and pcapng captures (SIP over UDP and TCP, with RTP), text logs from
+`tcpdump`, sngrep, Asterisk and Kamailio, and Oracle OCOM message-flow exports.
 
-## Run it
+---
+
+## Quick start
+
+You need **Docker** (and `git` and `make`). Nothing else. The full walkthrough, with
+what to do when a step fails, is in **[INSTALL.md](INSTALL.md)**.
 
 ```bash
-docker compose up -d --build      # or: make setup
+git clone https://github.com/johandeclercqdemocon/sip-trace-analyzer.git
+cd sip-trace-analyzer
+make setup
 ```
 
-That is the whole install — see [INSTALL.md](INSTALL.md). Docker is the only
-requirement; the RFC corpus ships with the repository and the API builds its
-knowledge base from it on first start, with **no network access**. Open
-http://localhost:8080.
+Wait for `ready: http://localhost:8080` (a few minutes the first time), then open
+**http://localhost:8080** and drag a capture onto the page.
 
-The CLI and test suite are optional developer extras (`make dev`):
+No capture at hand? `make samples` writes about thirty example captures with known
+faults to `tests/data/`. Try `tests/data/missing_ack.pcap` first.
 
-```bash
-./.venv/bin/python analyze.py capture.pcap
-./.venv/bin/python kb.py code 481
-./.venv/bin/python -m pytest tests/ -q
+**Something wrong? Run `make doctor`.** It checks Docker, the ports and the files,
+and tells you what to fix.
+
+---
+
+## Reading a finding
+
 ```
-
-```
-[CRITICAL] 200 OK to INVITE never acknowledged  SIP-ACK-MISSING
-  call: alice -> bob  at 1.000s
-  200 OK for INVITE (CSeq 1) was never acknowledged in dialog alice -> bob; the trace
-  continues 7.500s after it, so the ACK is absent rather than merely outside the capture
-    | 200 OK from 198.51.100.20:5060 to 203.0.113.10:5060
+[CRITICAL] 200 OK to INVITE never acknowledged  SIP-ACK-MISSING     <- severity, title, check id
+  call: alice -> bob  at 1.000s                                     <- which call, when
+  200 OK for INVITE (CSeq 1) was never acknowledged in dialog       <- what is wrong in THIS trace
+  alice -> bob; the trace continues 7.500s after it, so the ACK
+  is absent rather than merely outside the capture
+    | 200 OK from 198.51.100.20:5060 to 203.0.113.10:5060           <- the evidence, quoted
     | Contact in the 200 OK: sip:bob@198.51.100.20
-    frames: 3
-    RFC3261#13.2.2.4, RFC3261#17.1.1.3, RFC3261#17.2.1
+    frames: 3                                                       <- frame numbers in the capture
+    RFC3261#13.2.2.4, RFC3261#17.1.1.3, RFC3261#17.2.1              <- the rules it breaks
 ```
 
-Options: `--verbose` (root causes and remediation), `--json`, `--ladder` (message
-ladder per call), `--only CHECK-ID,...`. Exit code is 1 when anything critical or
-major was found, which makes it usable in CI.
+| Severity | Means |
+|---|---|
+| **critical** | the call fails or has no audio because of this |
+| **major** | something is broken and will cause failures, here or with other peers |
+| **minor** | wrong, but usually tolerated |
+| **info** | worth knowing, not a fault |
 
-## Input
+Read any cited section in full with `./.venv/bin/python kb.py section 3261 13.2.2.4`.
+`analyze.py --verbose` adds the likely root causes and the fix for each finding.
+
+---
+
+## Everyday commands
+
+| I want to… | Type |
+|---|---|
+| start it | `make up` |
+| stop it (all data kept) | `make down` |
+| update to the latest version | `git pull` then `make up` |
+| check what is wrong | `make doctor` |
+| see what it is doing | `make logs` |
+| delete all traces and start clean | `make reset` |
+| analyse from the command line | `./.venv/bin/python analyze.py capture.pcap` (after `make dev`) |
+| list every command | `make help` |
+
+The command-line tool exits with **1** when it finds anything critical or major, so
+it works as a check in CI. Options: `--verbose` (root causes and fixes), `--json`,
+`--ladder` (message ladder per call), `--only CHECK-ID,...`.
+
+---
+
+## Privacy and who can reach it
+
+- **Only this computer** can open the web page and the database. There is no login,
+  and captures are usually customer data, so it stays that way unless you change
+  `SIPTRACE_WEB_BIND` in `.env` (see INSTALL.md, *Who can reach it*).
+- **Nothing leaves the machine** during install, analysis or export. The one
+  exception is **Consult**, which you trigger yourself, after seeing exactly what will
+  be sent: a summary of findings, never the capture.
+
+---
+
+## Input formats
 
 | format | signalling | media |
 |---|---|---|
@@ -103,7 +158,7 @@ file mixing link layers is reported — that usually means two capture points we
 ./.venv/bin/python kb.py rfcs --area webrtc -v   # the corpus, and why each RFC is in it
 ```
 
-Postgres listens on `localhost:55432` (`siptrace` / `siptrace` / db `siptrace`).
+Postgres listens on `localhost:55432`, this computer only (`siptrace` / `siptrace` / db `siptrace`; `make shell-db` opens it).
 
 | table | rows | source |
 |---|---|---|
@@ -179,14 +234,13 @@ outlives the container itself.
 | `docker compose restart` | survives |
 | `docker compose down` then `up -d` (container destroyed and recreated) | survives |
 | host reboot | survives |
-| `docker compose down -v` | **destroyed** |
-| `./rebuild.sh --wipe` | **destroyed** - it runs `down -v` |
-| `make load` (or `./rebuild.sh` without `--wipe`) | volume kept; the loaders replace the generated knowledge, reviewed notes and uploads are untouched |
+| `make reset` (= `docker compose down -v`, then start) | **destroyed** |
+| `make load` | volume kept; the loaders replace the generated knowledge, reviewed notes and uploads are untouched |
+| `git pull` then `make up` | volume kept; if the update brought new RFCs, the knowledge base reloads itself |
 
-**Editing `db/schema.sql` requires `--wipe`.** The file is mounted into
-`/docker-entrypoint-initdb.d/`, and Postgres only runs that directory when the data
-directory is empty. Without a wipe the old schema stays in place and the loaders fail
-against it.
+**Changing the schema does not need a wipe.** `db/schema.sql` only runs on an empty
+database, so every change after that is a migration in `db/migrations/`, applied once
+at API start-up. See CONTRIBUTING.md, *Adding a knowledge-base column*.
 
 The knowledge base costs nothing to lose: the RFCs and IANA registries are on disk under
 `rfc/` and `iana/`, the curated knowledge lives in `ingest/curated.py` under version

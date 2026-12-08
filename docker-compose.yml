@@ -6,8 +6,11 @@ services:
       POSTGRES_USER: siptrace
       POSTGRES_PASSWORD: siptrace
       POSTGRES_DB: siptrace
+    # Localhost only. The password is the default and the database holds every uploaded
+    # trace, so it must never be reachable from the network. psql from this machine
+    # still works: make shell-db, or localhost:55432.
     ports:
-      - "55432:5432"
+      - "127.0.0.1:${SIPTRACE_DB_PORT:-55432}:5432"
     volumes:
       - siptrace-pgdata:/var/lib/postgresql/data
       - ./db/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
@@ -30,6 +33,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       SIPTRACE_CONSULT_MODEL: ${SIPTRACE_CONSULT_MODEL:-claude-opus-5}
       SIPTRACE_CONSULT_EFFORT: ${SIPTRACE_CONSULT_EFFORT:-medium}
+      SIPTRACE_MAX_UPLOAD_MB: ${SIPTRACE_MAX_UPLOAD_MB:-200}
     volumes:
       - siptrace-uploads:/data/uploads
     depends_on:
@@ -47,8 +51,10 @@ services:
       context: .
       dockerfile: web/Dockerfile
     container_name: siptrace-web
+    # Localhost only by default: the UI has no login, and uploads are customer data.
+    # To let other machines reach it, set SIPTRACE_WEB_BIND=0.0.0.0 in .env - knowingly.
     ports:
-      - "8080:80"
+      - "${SIPTRACE_WEB_BIND:-127.0.0.1}:${SIPTRACE_WEB_PORT:-8080}:80"
     depends_on:
       - api
 

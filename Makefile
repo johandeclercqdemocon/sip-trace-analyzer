@@ -1,8 +1,11 @@
 .DEFAULT_GOAL := help
+# Ports and other settings come from .env when it exists (see .env.example).
+-include .env
+WEB_PORT := $(or $(SIPTRACE_WEB_PORT),8080)
 PY := .venv/bin/python
 PIP := .venv/bin/pip
 
-.PHONY: help setup corpus up down logs load test lint fmt clean reset ps shell-db
+.PHONY: help setup doctor samples corpus up down logs load test lint fmt clean reset ps shell-db
 
 help:  ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -13,25 +16,37 @@ help:  ## Show this help
 	$(PIP) install -q -U pip
 	$(PIP) install -q -r requirements-dev.txt
 
-setup:  ## First run: start everything (no host Python needed)
+setup:  ## First run: check this computer, then build and start everything
 	@test -f .env || cp .env.example .env
+	@./scripts/doctor.sh >/dev/null 2>&1 || { ./scripts/doctor.sh; \
+		echo; echo "Fix the items marked FIX above, then run make setup again."; exit 1; }
 	@$(MAKE) up
 	@echo
-	@echo "Open http://localhost:8080"
+	@echo "Open http://localhost:$(WEB_PORT)"
 	@echo "For the CLI and test suite as well, run: make dev"
 
+doctor:  ## Check Docker, ports and files; says how to fix what is wrong
+	@./scripts/doctor.sh
+
 dev: .venv  ## Developer extras: virtualenv with the loaders, CLI and test suite
+
+samples: .venv  ## Write example captures with known faults to tests/data/ (try them first)
+	@$(PY) -c "import sys; sys.path.insert(0, '.'); from tests import scenarios; \
+		import os; paths = [os.path.relpath(s()[0]) for s in scenarios.ALL]; print('\n'.join(sorted(paths)))"
+	@echo
+	@echo "Drag any of these onto http://localhost:$(WEB_PORT), or run:"
+	@echo "  ./.venv/bin/python analyze.py tests/data/missing_ack.pcap"
 
 corpus:  ## Refresh the bundled RFC corpus from rfc-editor.org (needs network)
 	./scripts/fetch-corpus.sh
 
-up:  ## Build and start db, api and web (http://localhost:8080)
+up:  ## Build and start db, api and web (also: apply updates after git pull)
 	docker compose up -d --build
 	@echo "waiting for the api to become healthy…"
 	@for i in $$(seq 1 30); do \
 		[ "$$(docker inspect -f '{{.State.Health.Status}}' siptrace-api 2>/dev/null)" = healthy ] \
-			&& { echo "ready: http://localhost:8080"; exit 0; }; sleep 2; done; \
-		echo "api did not become healthy; try 'make logs'" >&2; exit 1
+			&& { echo "ready: http://localhost:$(WEB_PORT)"; exit 0; }; sleep 2; done; \
+		echo "the api did not become healthy within a minute; run 'make doctor', then 'make logs'" >&2; exit 1
 
 down:  ## Stop the stack, keeping all data
 	docker compose down

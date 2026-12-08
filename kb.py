@@ -19,13 +19,12 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import textwrap
 
 import psycopg
 
-DSN = os.environ.get("SIPTRACE_DSN", "postgresql://siptrace:siptrace@localhost:55432/siptrace")
+from analyzer.report import DSN  # noqa: E402  (SIPTRACE_DSN, or the port in .env)
 
 BOLD, DIM, RESET = "\033[1m", "\033[2m", "\033[0m"
 SEV = {"critical": "\033[31m", "major": "\033[33m", "minor": "\033[36m", "info": "\033[32m",
@@ -306,7 +305,12 @@ def main() -> None:
     s.set_defaults(fn=cmd_rfcs)
 
     args = p.parse_args()
-    with psycopg.connect(DSN) as conn, conn.cursor() as cur:
+    try:
+        conn = psycopg.connect(DSN, connect_timeout=5)
+    except psycopg.OperationalError:
+        sys.exit("The knowledge base is not reachable. Start it with: make up\n"
+                 "(still failing? run: make doctor)")
+    with conn, conn.cursor() as cur:
         args.fn(cur, args)
 
 
