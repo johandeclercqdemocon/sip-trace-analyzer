@@ -69,10 +69,26 @@ def reinvite_in_early_dialog(ctx: Context) -> Iterable[Finding]:
         for i, later in enumerate(invites):
             req = later.request
             if req is None or not req.to.tag:
-                continue                        # the dialog-forming INVITE itself
+                continue  # the dialog-forming INVITE itself
+            # Confirmed already: a 2xx to an INVITE with this dialog's tag came first.
+            tags = {req.from_.tag, req.to.tag}
+            if any(
+                r.status
+                and 200 <= r.status < 300
+                and r.method == "INVITE"
+                and r.to.tag in tags
+                and r.timestamp <= req.timestamp
+                for r in call.messages
+            ):
+                continue
             for earlier in invites[:i]:
                 first = earlier.request
                 if first is None or earlier is later:
+                    continue
+                # Only the INVITE that forms this dialog makes it early; another
+                # re-INVITE pending is an overlap (SIP-OVERLAP-500-NO-RETRY-AFTER, 491),
+                # and an INVITE of another dialog or leg is not this dialog's.
+                if first.to.tag or first.from_.tag not in tags:
                     continue
                 final = earlier.final
                 if final is not None and final.timestamp <= req.timestamp:
@@ -119,9 +135,13 @@ def rseq_missing(ctx: Context) -> Iterable[Finding]:
     retransmitting the response until the INVITE transaction gives up.
     """
     for call in ctx.calls:
+        seen: set[tuple] = set()
         for r in call.messages:
             if not _is_reliable(r) or (r.get("rseq") or "").strip().isdigit():
                 continue
+            if (key := (r.status, r.cseq_number, r.to.tag)) in seen:
+                continue  # a retransmission of the same response
+            seen.add(key)
             yield finding(
                 "SIP-RSEQ-MISSING", call,
                 f"{r.status} demands 100rel but carries no RSeq header, so no PRACK can be "
@@ -158,25 +178,38 @@ def rack_mismatch(ctx: Context) -> Iterable[Finding]:
                 f"retransmitting", p)
 
 
+def _rseq_steps(call, seq: list) -> Iterable[Finding]:
+    # Retransmissions repeat an RSeq legitimately; only the steps matter.
+    uniq = sorted({n for _, n in seq})
+    for a, b in zip(uniq, uniq[1:], strict=False):
+        if b - a == 1:
+            continue
+        yield finding(
+            "SIP-RSEQ-NOT-SEQUENTIAL",
+            call,
+            f"RSeq went from {a} to {b} on the same INVITE, a step of {b - a}; the UAC "
+            f"will not acknowledge a response it believes it has not seen the "
+            f"predecessor of",
+            *[r for r, n in seq if n in (a, b)][:2],
+        )
+        break
+
+
 @check("SIP-RSEQ-NOT-SEQUENTIAL")
 def rseq_not_sequential(ctx: Context) -> Iterable[Finding]:
     """RFC 3262 section 3: each further reliable provisional adds exactly one."""
     for call in ctx.calls:
         for txn in call.invite_transactions:
-            seq = [(r, int((r.get("rseq") or "0").strip()))
-                   for r in txn.responses
-                   if _is_reliable(r) and (r.get("rseq") or "").strip().isdigit()]
-            # Retransmissions repeat an RSeq legitimately; only the steps matter.
-            uniq = sorted({n for _, n in seq})
-            for a, b in zip(uniq, uniq[1:], strict=False):
-                if b - a == 1:
-                    continue
-                yield finding(
-                    "SIP-RSEQ-NOT-SEQUENTIAL", call,
-                    f"RSeq went from {a} to {b} on the same INVITE, a step of {b - a}; the UAC "
-                    f"will not acknowledge a response it believes it has not seen the "
-                    f"predecessor of", *[r for r, n in seq if n in (a, b)][:2])
-                break
+            # Each UAS numbers its own reliable provisionals: a forking proxy relays
+            # several on one branch, told apart by the To tag.
+            by_tag: dict[str, list] = {}
+            for r in txn.responses:
+                if _is_reliable(r) and (r.get("rseq") or "").strip().isdigit():
+                    by_tag.setdefault(r.to.tag or "", []).append(
+                        (r, int(r.get("rseq").strip()))
+                    )
+            for seq in by_tag.values():
+                yield from _rseq_steps(call, seq)
 
 
 @check("SIP-UPDATE-NOT-SUPPORTED")
@@ -228,10 +261,19 @@ def require_unsupported(ctx: Context) -> Iterable[Finding]:
             if bad is None:
                 continue
             req = txn.request
-            required = sorted({t.strip() for h in (req.all("require") if req else [])
-                               for t in h.split(",") if t.strip()})
-            unsupported = sorted({t.strip() for h in bad.all("unsupported")
-                                  for t in h.split(",") if t.strip()})
+            required = sorted(
+                {
+                    t.strip()
+                    for h in (req.all("require") if req else [])
+                    for t in h.split(",")
+                    if t.strip()
+                }
+            )
+            unsupported = sorted(
+                {t.strip() for h in bad.all("unsupported") for t in h.split(",") if t.strip()}
+            )
+            if unsupported and {t.lower() for t in unsupported} <= {"100rel"}:
+                continue  # SIP-100REL-UNSUPPORTED reports exactly this
             names = ", ".join(unsupported or required) or "an unnamed extension"
             yield finding(
                 "SIP-REQUIRE-UNSUPPORTED", call,

@@ -18,6 +18,23 @@ from .base import (
 )
 
 
+def _once(msgs: Iterable[Message]) -> list[Message]:
+    """One message per transaction and status: retransmissions, and the same response
+    seen on two hops of a proxy, are the same event."""
+    seen: set[tuple] = set()
+    out = []
+    for m in msgs:
+        key = (m.status, m.method, m.cseq_number, m.from_.tag, m.to.tag)
+        if key not in seen:
+            seen.add(key)
+            out.append(m)
+    return out
+
+
+def _capture_end(ctx: Context) -> float:
+    return max((m.timestamp for m in ctx.trace.messages if m.time_known), default=0.0)
+
+
 def _fmt(t: float) -> str:
     return f"{t:.3f}s"
 
@@ -182,8 +199,13 @@ def non_2xx_not_acked(ctx: Context) -> Iterable[Finding]:
             if not finals or txn.acks:
                 continue
             f0 = finals[0]
-            detail = (f"{f0.status} {f0.reason} was not acknowledged; a non-2xx final must be "
-                      f"ACKed hop-by-hop on the INVITE's own branch ({txn.branch or 'n/a'})")
+            # A capture that stops right after the final cannot show the ACK.
+            if ctx.has_timing and _capture_end(ctx) - finals[-1].timestamp < 1.0:
+                continue
+            detail = (
+                f"{f0.status} {f0.reason} was not acknowledged; a non-2xx final must be "
+                f"ACKed hop-by-hop on the INVITE's own branch ({txn.branch or 'n/a'})"
+            )
             yield finding("SIP-NON-2XX-NOT-ACKED", call, detail, f0)
 
 
@@ -285,7 +307,7 @@ def rt_487_without_cancel(ctx: Context) -> Iterable[Finding]:
 @check("SIP-CANCEL-RACE")
 def cancel_race(ctx: Context) -> Iterable[Finding]:
     for call in ctx.calls:
-        cancels = [m for m in call.messages if m.is_request and m.method == "CANCEL"]
+        cancels = [t.request for t in call.transactions_of("CANCEL") if t.request is not None]
         for c in cancels:
             txn = next((t for t in call.invite_transactions if t.branch == c.branch), None)
             if txn is None:
@@ -299,22 +321,29 @@ def cancel_race(ctx: Context) -> Iterable[Finding]:
                     ok, c)
                 continue
             # A 481 to the CANCEL says the same thing from the other direction.
-            for txn2 in call.transactions_of("CANCEL"):
-                if txn2.branch == c.branch and any(r.status == 481 for r in txn2.finals):
-                    yield finding("SIP-CANCEL-RACE", call,
-                                  "CANCEL was rejected 481: the INVITE transaction had already "
-                                  "completed", c)
+            ctxn = next((t for t in call.transactions_of("CANCEL") if t.request is c), None)
+            if ctxn is not None and any(r.status == 481 for r in ctxn.finals):
+                yield finding(
+                    "SIP-CANCEL-RACE",
+                    call,
+                    "CANCEL was rejected 481: the INVITE transaction had already completed",
+                    c,
+                )
 
 
 # ---------------------------------------------------------------- dialog integrity
 @check("SIP-491-GLARE")
 def glare(ctx: Context) -> Iterable[Finding]:
     for call in ctx.calls:
-        r491 = [m for m in call.messages if m.status == 491]
+        r491 = _once(m for m in call.messages if m.status == 491)
         for r in r491:
-            yield finding("SIP-491-GLARE", call,
-                          f"491 Request Pending to an in-dialog INVITE (CSeq {r.cseq_number}): "
-                          f"both ends modified the session at once", r)
+            yield finding(
+                "SIP-491-GLARE",
+                call,
+                f"491 Request Pending to an in-dialog {r.method} (CSeq {r.cseq_number}): "
+                f"both ends modified the session at once",
+                r,
+            )
         if len(r491) > 1:
             yield finding("SIP-491-GLARE", call,
                           f"{len(r491)} separate 491s in this dialog - one side is not applying "
@@ -336,8 +365,17 @@ def cseq_not_incremented(ctx: Context) -> Iterable[Finding]:
             if prev is None:
                 seen[key] = m
                 continue
-            if (prev.branch and m.branch and prev.branch != m.branch
-                    and not _proxy_hop(prev, m)):
+            # Reuse means the same sender sending a new transaction to the same next
+            # hop. Copies to other destinations are a proxy forking, or an SBC that
+            # keeps Call-ID, tags and CSeq on its other leg - one request each.
+            if (
+                prev.branch
+                and m.branch
+                and prev.branch != m.branch
+                and prev.src == m.src
+                and prev.dst == m.dst
+                and not _proxy_hop(prev, m)
+            ):
                 yield finding(
                     "SIP-CSEQ-NOT-INCREMENTED", call,
                     f"two different {meth} transactions reuse CSeq {num} in the same dialog "
@@ -413,38 +451,47 @@ def _auth_params(value: str) -> dict[str, str]:
     return {k.lower(): v for k, v in _AUTH_PARAM.findall(value or "")}
 
 
+def _challenge(m: Message) -> dict[str, str]:
+    return _auth_params(m.get("www-authenticate") or m.get("proxy-authenticate") or "")
+
+
 @check("SIP-AUTH-LOOP")
 def auth_loop(ctx: Context) -> Iterable[Finding]:
+    """The same realm challenging a method again and again.
+
+    Counted per realm and per transaction: a retransmitted 401 or 407, or the same
+    challenge seen on two hops, is one challenge; two proxies with their own realms
+    each challenging once is ordinary multi-hop authentication, not a loop.
+    """
     for call in ctx.calls:
-        by_method: dict[str, list[Message]] = {}
-        for m in call.messages:
-            if m.status in (401, 407):
-                by_method.setdefault(m.method, []).append(m)
-        for meth, challenges in by_method.items():
-            fresh = [c for c in challenges
-                     if not _auth_params(c.get("www-authenticate") or
-                                         c.get("proxy-authenticate") or "").get("stale",
-                                                                                "").lower()
-                     .startswith("true")]
-            if len(fresh) < 2:
+        by_method: dict[str, dict[str, list[Message]]] = {}
+        for m in _once(m for m in call.messages if m.status in (401, 407)):
+            if _challenge(m).get("stale", "").lower().startswith("true"):
                 continue
-            succeeded = any(200 <= (m.status or 0) < 300 and m.method == meth
-                            for m in call.messages)
-            realms = {_auth_params(c.get("www-authenticate") or
-                                   c.get("proxy-authenticate") or "").get("realm", "?")
-                      for c in fresh}
-            detail = (f"{meth} was challenged {len(fresh)} times "
-                      f"(realm{'s' if len(realms) > 1 else ''} {', '.join(sorted(realms))})"
-                      f"{' and never succeeded' if not succeeded else ''}")
+            realm = _challenge(m).get("realm", "?")
+            by_method.setdefault(m.method, {}).setdefault(realm, []).append(m)
+        for meth, realms in by_method.items():
+            looping = {r: ms for r, ms in realms.items() if len(ms) >= 2}
+            if not looping:
+                continue
+            succeeded = any(
+                200 <= (m.status or 0) < 300 and m.method == meth for m in call.messages
+            )
+            fresh = [m for ms in looping.values() for m in ms]
+            counts = ", ".join(
+                f"realm {r} {len(ms)} times" for r, ms in sorted(looping.items())
+            )
+            detail = (
+                f"{meth} was challenged again after credentials were sent ({counts})"
+                f"{' and never succeeded' if not succeeded else ''}"
+            )
             yield finding("SIP-AUTH-LOOP", call, detail, *fresh[:4])
 
 
 @check("SIP-AUTH-STALE-NONCE")
 def auth_stale(ctx: Context) -> Iterable[Finding]:
     for call in ctx.calls:
-        for m in call.messages:
-            if m.status not in (401, 407):
-                continue
+        for m in _once(m for m in call.messages if m.status in (401, 407)):
             hdr = m.get("www-authenticate") or m.get("proxy-authenticate") or ""
             if _auth_params(hdr).get("stale", "").lower().startswith("true"):
                 yield finding("SIP-AUTH-STALE-NONCE", call,
@@ -456,12 +503,17 @@ def auth_stale(ctx: Context) -> Iterable[Finding]:
 def auth_wrong_header(ctx: Context) -> Iterable[Finding]:
     """A 407 answered with Authorization (or a 401 with Proxy-Authorization) never succeeds."""
     for call in ctx.calls:
-        for m in call.messages:
-            if m.status not in (401, 407):
-                continue
-            retry = next((r for r in call.messages
-                          if r.is_request and r.method == m.method
-                          and (r.cseq_number or 0) > (m.cseq_number or 0)), None)
+        for m in _once(m for m in call.messages if m.status in (401, 407)):
+            retry = next(
+                (
+                    r
+                    for r in call.messages
+                    if r.is_request
+                    and r.method == m.method
+                    and (r.cseq_number or 0) > (m.cseq_number or 0)
+                ),
+                None,
+            )
             if retry is None:
                 continue
             if m.status == 407 and retry.has("authorization") and not retry.has(
@@ -480,7 +532,7 @@ def auth_wrong_header(ctx: Context) -> Iterable[Finding]:
 @check("SIP-REGISTER-423-LOOP")
 def register_423(ctx: Context) -> Iterable[Finding]:
     for call in ctx.calls:
-        r423 = [m for m in call.messages if m.status == 423]
+        r423 = _once(m for m in call.messages if m.status == 423)
         if not r423:
             continue
         min_exp = r423[0].get("min-expires")
@@ -489,9 +541,16 @@ def register_423(ctx: Context) -> Iterable[Finding]:
                           f"REGISTER rejected 423 {len(r423)} times; the client is not honouring "
                           f"Min-Expires ({min_exp})", *r423[:3])
             continue
-        later = [m for m in call.messages
-                 if m.is_request and m.method == "REGISTER"
-                 and m.timestamp >= r423[0].timestamp]
+        # The retry is a new transaction (higher CSeq), not a retransmission of the
+        # refused REGISTER.
+        later = [
+            m
+            for m in call.messages
+            if m.is_request
+            and m.method == "REGISTER"
+            and m.timestamp >= r423[0].timestamp
+            and (m.cseq_number or 0) > (r423[0].cseq_number or 0)
+        ]
         for reg in later:
             exp = reg.get("expires")
             if exp and min_exp and exp.isdigit() and min_exp.isdigit() and \
@@ -501,40 +560,63 @@ def register_423(ctx: Context) -> Iterable[Finding]:
                               f"registrar's Min-Expires {min_exp}", r423[0], reg)
 
 
+def _granted(ok: Message, contact: str) -> int | None:
+    """The expiry a 2xx to REGISTER granted this contact: its expires parameter, else Expires."""
+    for c in ok.contacts:
+        if c.uri == contact and (c.params.get("expires") or "").isdigit():
+            return int(c.params["expires"])
+    e = (ok.get("expires") or "").strip()
+    return int(e) if e.isdigit() else None
+
+
 @check("SIP-REGISTER-FLAPPING")
 def register_flapping(ctx: Context) -> Iterable[Finding]:
+    """One device re-registering far more often than the expiry it was granted.
+
+    Counted on successful registrations only (one per REGISTER transaction that got
+    a 2xx), per address-of-record and contact: the challenge before each credentialed
+    REGISTER is not a registration, and two phones on one AOR are two series.
+    """
     if not ctx.has_timing:
         return
-    by_aor: dict[str, list[Message]] = {}
+    series: dict[tuple[str, str], list[tuple[Message, Message, int]]] = {}
     for call in ctx.calls:
-        for m in call.messages:
-            if m.is_request and m.method == "REGISTER":
-                by_aor.setdefault(m.to.uri or m.to.raw, []).append(m)
-    for aor, regs in by_aor.items():
+        for txn in call.transactions_of("REGISTER"):
+            req = txn.request
+            ok = next((r for r in txn.finals if 200 <= (r.status or 0) < 300), None)
+            if req is None or ok is None or not req.contacts:
+                continue
+            contact = req.contacts[0].uri
+            granted = _granted(ok, contact)
+            if not granted:
+                continue  # a removal, or nothing granted
+            aor = req.to.uri or req.to.raw
+            series.setdefault((aor, contact), []).append((req, ok, granted))
+    for (aor, contact), regs in series.items():
         if len(regs) < 3:
             continue
-        regs.sort(key=lambda m: m.timestamp)
-        granted = None
-        for m in regs:
-            e = m.get("expires")
-            if e and e.isdigit():
-                granted = int(e)
-        intervals = [b.timestamp - a.timestamp for a, b in zip(regs, regs[1:], strict=False)]
+        regs.sort(key=lambda r: r[1].timestamp)
+        intervals = [
+            b[1].timestamp - a[1].timestamp for a, b in zip(regs, regs[1:], strict=False)
+        ]
         typical = sorted(intervals)[len(intervals) // 2]
-        call_ids = {m.call_id for m in regs}
-        if granted and typical < granted / 3 and len(call_ids) > 1:
+        granted = regs[-1][2]
+        call_ids = {r[0].call_id for r in regs}
+        if typical < granted / 3 and len(call_ids) > 1:
             yield finding(
-                "SIP-REGISTER-FLAPPING", None,
-                f"{aor} re-registered every ~{typical:.0f}s against a granted expiry of "
-                f"{granted}s, using {len(call_ids)} different Call-IDs",
-                *regs[:3])
+                "SIP-REGISTER-FLAPPING",
+                None,
+                f"{contact} re-registered {aor} every ~{typical:.0f}s against a granted expiry "
+                f"of {granted}s, using {len(call_ids)} different Call-IDs",
+                *[r[0] for r in regs[:3]],
+            )
 
 
 # ---------------------------------------------------------------- session timers
 @check("SIP-SESSION-TIMER-422-LOOP")
 def session_timer_422(ctx: Context) -> Iterable[Finding]:
     for call in ctx.calls:
-        r422 = [m for m in call.messages if m.status == 422]
+        r422 = _once(m for m in call.messages if m.status == 422)
         if not r422:
             continue
         min_se = r422[0].get("min-se")
@@ -544,8 +626,12 @@ def session_timer_422(ctx: Context) -> Iterable[Finding]:
                           f"({min_se})", *r422[:3])
             continue
         for inv in call.messages:
-            if not (inv.is_request and inv.method == "INVITE"
-                    and inv.timestamp >= r422[0].timestamp):
+            if not (
+                inv.is_request
+                and inv.method == "INVITE"
+                and inv.timestamp >= r422[0].timestamp
+                and (inv.cseq_number or 0) > (r422[0].cseq_number or 0)
+            ):
                 continue
             se = (inv.get("session-expires") or "").split(";")[0].strip()
             if se.isdigit() and min_se and min_se.isdigit() and int(se) < int(min_se):
@@ -591,7 +677,7 @@ def session_timer_no_refresh(ctx: Context) -> Iterable[Finding]:
 @check("SIP-PRACK-MISSING")
 def prack_missing(ctx: Context) -> Iterable[Finding]:
     for call in ctx.calls:
-        for m in call.messages:
+        for m in _once(call.messages):
             if not m.is_provisional or "100rel" not in (m.get("require") or "").lower():
                 continue
             rseq = m.get("rseq")
@@ -639,9 +725,19 @@ def refer_no_notify(ctx: Context) -> Iterable[Finding]:
             if not any(200 <= (r.status or 0) < 300 for r in txn.finals):
                 continue
             req = txn.request
-            notifies = [m for m in call.messages
-                        if m.is_request and m.method == "NOTIFY"
-                        and "refer" in (m.get("event") or "").lower()]
+            ok = next(r for r in txn.finals if 200 <= (r.status or 0) < 300)
+            # RFC 4488: Refer-Sub: false in the 2xx means no implicit subscription.
+            if (ok.get("refer-sub") or "").strip().lower() == "false":
+                continue
+            if ctx.has_timing and call.end - ok.timestamp < 2.0:
+                continue  # the capture ends before a NOTIFY could come
+            notifies = [
+                m
+                for m in call.messages
+                if m.is_request
+                and m.method == "NOTIFY"
+                and "refer" in (m.get("event") or "").lower()
+            ]
             if not notifies:
                 yield finding("SIP-REFER-NO-NOTIFY", call,
                               f"REFER to {req.get('refer-to') if req else '?'} was accepted but "
@@ -784,7 +880,7 @@ def non_invite_failed(ctx: Context) -> Iterable[Finding]:
 @check("SIP-IN-DIALOG-481")
 def in_dialog_481(ctx: Context) -> Iterable[Finding]:
     for call in ctx.calls:
-        for m in call.messages:
+        for m in _once(call.messages):
             if m.status != 481 or m.method in ("CANCEL",):
                 continue
             d = dialog_of(call, m)

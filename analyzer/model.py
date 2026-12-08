@@ -216,6 +216,10 @@ class Call:
         return f"failed {best}"
 
 
+# RTP clock rates in use (RFC 3551 section 6 and the payload format RFCs).
+STANDARD_CLOCKS = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 90000)
+
+
 @dataclass
 class RtpStream:
     src: str
@@ -239,13 +243,31 @@ class RtpStream:
     def duration(self) -> float:
         return self.end - self.start
 
+    def extended_seqs(self) -> list[int]:
+        """Sequence numbers in arrival order, extended past 16 bits (RFC 3550 A.1).
+
+        The 16-bit number wraps every 65 536 packets - under 22 minutes at 50 packets
+        a second, and at any moment for a stream that starts near the top. Each
+        number is placed in the cycle that puts it closest to the previous one.
+        """
+        out: list[int] = []
+        for p in self.packets:
+            if not out:
+                out.append(p.seq)
+                continue
+            prev = out[-1]
+            base = prev - (prev & 0xFFFF)
+            cands = (base - 0x10000 + p.seq, base + p.seq, base + 0x10000 + p.seq)
+            out.append(min(cands, key=lambda c: abs(c - prev)))
+        return out
+
     def sequence_gaps(self) -> list[tuple[int, int]]:
-        """(after_seq, missing_count) for each gap, tolerating reordering."""
-        seqs = sorted({p.seq for p in self.packets})
+        """(after_seq, missing_count) for each gap, tolerating reordering and wrap."""
+        seqs = sorted(set(self.extended_seqs()))
         gaps = []
         for a, b in zip(seqs, seqs[1:], strict=False):
             if b - a > 1:
-                gaps.append((a, b - a - 1))
+                gaps.append((a & 0xFFFF, b - a - 1))
         return gaps
 
     @property
@@ -254,22 +276,61 @@ class RtpStream:
 
     @property
     def expected(self) -> int:
-        seqs = [p.seq for p in self.packets]
+        seqs = self.extended_seqs()
         return (max(seqs) - min(seqs) + 1) if seqs else 0
 
     @property
     def loss_ratio(self) -> float:
         return self.lost / self.expected if self.expected else 0.0
 
+    @property
+    def main_payload_type(self) -> int | None:
+        """The payload type most packets carry: the codec, not RFC 4733 events or CN."""
+        counts: dict[int, int] = {}
+        for p in self.packets:
+            counts[p.payload_type] = counts.get(p.payload_type, 0) + 1
+        return max(counts, key=counts.get) if counts else None
+
+    def clock_rate(self) -> int:
+        """The RTP clock, inferred from how fast the timestamp advances against arrival.
+
+        RTP carries no clock rate: it comes from the codec (8000 for G.711, 48000
+        for opus, 90000 for video). The median ratio of timestamp to wall-clock
+        steps between consecutive packets is snapped to the nearest standard rate.
+        """
+        pt = self.main_payload_type
+        ratios = []
+        pkts = [p for p in self.packets if p.payload_type == pt]
+        for a, b in zip(pkts, pkts[1:], strict=False):
+            dt = b.timestamp - a.timestamp
+            dts = (b.rtp_ts - a.rtp_ts) & 0xFFFFFFFF
+            if 0.005 < dt < 0.2 and 0 < dts < 0x80000000 and (b.seq - a.seq) & 0xFFFF == 1:
+                ratios.append(dts / dt)
+        if not ratios:
+            return 8000
+        ratios.sort()
+        mid = ratios[len(ratios) // 2]
+        return min(STANDARD_CLOCKS, key=lambda c: abs(c - mid))
+
     def jitter(self) -> float:
-        """Interarrival jitter in milliseconds, as defined in RFC 3550 section 6.4.1."""
-        clock = 8000.0
+        """Interarrival jitter in milliseconds, as defined in RFC 3550 section 6.4.1.
+
+        Computed on the main payload type only (an RFC 4733 event holds its
+        timestamp for the whole digit), at the stream's own clock rate, with the
+        32-bit timestamp difference taken modulo 2^32.
+        """
+        clock = float(self.clock_rate())
+        pt = self.main_payload_type
         j = 0.0
         prev = None
-        for p in sorted(self.packets, key=lambda x: x.seq):
+        for p in self.packets:
+            if p.payload_type != pt:
+                continue
             if prev is not None:
-                d = ((p.timestamp - prev.timestamp) -
-                     (p.rtp_ts - prev.rtp_ts) / clock)
+                dts = (p.rtp_ts - prev.rtp_ts) & 0xFFFFFFFF
+                if dts >= 0x80000000:
+                    dts -= 0x100000000
+                d = (p.timestamp - prev.timestamp) - dts / clock
                 j += (abs(d) - j) / 16.0
             prev = p
         return j * 1000.0
@@ -285,7 +346,9 @@ def _transaction_key(m: Message) -> tuple:
     if branch and branch.startswith("z9hG4bK"):
         # Branch plus CSeq method, per RFC 3261 section 17.1.3. The Via sent-by is
         # deliberately excluded: a NATed UA's response carries a rewritten sent-by.
-        return ("b", branch, method)
+        # The Call-ID is included: no transaction spans two calls, and a UA that
+        # reuses a constant branch would otherwise merge unrelated calls.
+        return ("b", m.call_id, branch, method)
     num, _ = m.cseq
     return ("l", m.call_id, num, method, m.from_.tag)
 
@@ -310,8 +373,9 @@ def build(trace: Trace) -> tuple[list[Call], list[RtpStream]]:
         key = _transaction_key(m)
         txn = txns.get(key)
         if txn is None:
-            txn = Transaction(branch=m.branch or "", method=key[-2] if key[0] == "l" else key[2],
-                              key=key)
+            txn = Transaction(
+                branch=m.branch or "", method=key[-2] if key[0] == "l" else key[3], key=key
+            )
             txns[key] = txn
             call.transactions.append(txn)
         if m.is_request:
@@ -390,10 +454,22 @@ def _build_dialogs(call: Call) -> None:
     for d in call.dialogs:
         if d.invite is not None:
             continue
-        inv = next((t.request for t in call.invite_transactions
-                    if t.request is not None and not t.request.to.tag
-                    and t.request.leg == d.leg
-                    and t.request.from_.tag in d.tags), None)
+        # Of the INVITEs that could have formed it (a challenged INVITE and its
+        # credentialed retry share the From tag), prefer the one answered 2xx with
+        # this dialog's To tag, then one with any response carrying that tag.
+        cands = [
+            t
+            for t in call.invite_transactions
+            if t.request is not None
+            and not t.request.to.tag
+            and t.request.leg == d.leg
+            and t.request.from_.tag in d.tags
+        ]
+        inv = (
+            min(cands, key=lambda t, tags=d.tags: _forming_rank(t, tags)).request
+            if cands
+            else None
+        )
         if inv is None:
             inv = next((m for m in d.messages if m.is_request and m.method == "INVITE"), None)
         if inv is not None:
@@ -402,6 +478,12 @@ def _build_dialogs(call: Call) -> None:
 
     for d in call.dialogs:
         _track_offer_answer(d, call)
+
+
+def _forming_rank(t: Transaction, tags: frozenset) -> int:
+    """0: answered 2xx with one of the dialog's tags; 1: any such response; 2: neither."""
+    mine = [r for r in t.responses if r.to.tag in tags]
+    return 0 if any(r.status and 200 <= r.status < 300 for r in mine) else 1 if mine else 2
 
 
 def _sdp_of(m: Message) -> sdpmod.Sdp | None:
@@ -463,8 +545,13 @@ def _track_offer_answer(d: Dialog, call: Call) -> None:
         if m.is_request and m.method == "ACK":
             continue
         if not m.is_request:
-            req = next((t.request for t in call.transactions if m in t.responses), None)
+            txn = next((t for t in call.transactions if m in t.responses), None)
+            req = txn.request if txn is not None else None
             if req is not None and _sdp_of(req) is not None:
+                continue
+            # Offerless INVITE: the offer went out in the first response with SDP
+            # (a reliable 18x); a later response repeating it is not a second offer.
+            if txn is not None and any(ex.offer in txn.responses for ex in d.exchanges):
                 continue
         ex = SdpExchange(offer=m, offer_sdp=body)
         d.exchanges.append(ex)

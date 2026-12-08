@@ -75,11 +75,21 @@ def contact_private(ctx: Context) -> Iterable[Finding]:
         for m in call.messages:
             src_host = _host_of(m.src)
             if src_host and is_private(src_host):
-                continue        # both ends private: an internal capture, not a NAT problem
+                continue  # both ends private: an internal capture, not a NAT problem
+            # An SBC or registrar doing far-end NAT traversal routes requests to the
+            # address the packets came from, not to the Contact: if a request did go
+            # there later, nothing was black-holed.
+            if any(
+                o.is_request and _host_of(o.dst) == src_host and o.timestamp > m.timestamp
+                for o in ctx.trace.messages
+            ):
+                continue
             for c in m.contacts:
                 host = _host_of(c.host)
                 if not host or not is_private(host) or host in reported:
                     continue
+                if "ob" in c.params or ";ob" in c.uri:
+                    continue  # RFC 5626 outbound: the flow, not the Contact, is used
                 reported.add(host)
                 yield finding(
                     "SIP-CONTACT-PRIVATE-ADDRESS", call,
@@ -97,8 +107,18 @@ def via_received_mismatch(ctx: Context) -> Iterable[Finding]:
         # response is where the receiver's answer shows up: if it came back with
         # one, the rule was honoured and there is nothing to report. Only a trace
         # that never shows the parameter is evidence of the fault.
-        answered = {v.branch for m in call.messages if not m.is_request
-                    for v in m.vias if v.received and v.branch}
+        answered = {
+            v.branch
+            for m in call.messages
+            if not m.is_request
+            for v in m.vias
+            if v.received and v.branch
+        }
+        # Evidence needs a response: with none in the capture nothing shows whether
+        # the receiver added received= or not.
+        responded = {
+            v.branch for m in call.messages if not m.is_request for v in m.vias if v.branch
+        }
         for m in call.messages:
             # An ACK is answered by nothing, so no received parameter can ever
             # appear for it and its absence is not evidence of anything.
@@ -110,6 +130,8 @@ def via_received_mismatch(ctx: Context) -> Iterable[Finding]:
             src_host = _host_of(m.src)
             via_host = _host_of(v.host)
             if via_host == src_host or v.received or v.branch in answered:
+                continue
+            if v.branch not in responded:
                 continue
             if via_host in reported:
                 continue
@@ -130,6 +152,14 @@ def no_rport(ctx: Context) -> Iterable[Finding]:
                 continue
             v = m.top_via
             if v is None or v.rport is not None:
+                continue
+            if m.transport.upper() != "UDP" or v.transport not in ("UDP", ""):
+                continue  # over TCP/TLS the response returns on the connection
+            # An SBC with symmetric signalling answers the source port regardless.
+            if any(
+                not r.is_request and r.dst == m.src and r.branch == v.branch
+                for r in call.messages
+            ):
                 continue
             src_host = _host_of(m.src)
             src_port = m.src.rsplit(":", 1)[-1] if ":" in m.src else ""
@@ -174,12 +204,21 @@ def register_expiry_exceeds_nat(ctx: Context) -> Iterable[Finding]:
                 granted = max(granted or 0, int(hdr.strip()))
             if not granted or granted <= NAT_BINDING:
                 continue
-            # Any traffic from that client inside the window holds the mapping open.
-            later = [m for m in ctx.trace.messages
-                     if m.src == req.src and m.timestamp > ok.timestamp]
-            gaps = [b.timestamp - a.timestamp
-                    for a, b in zip([ok] + later, later, strict=False)] if later else []
-            if gaps and max(gaps) <= NAT_BINDING:
+            # Any traffic from that client inside the window holds the mapping open;
+            # a capture shorter than the window cannot show a gap.
+            end = max((m.timestamp for m in ctx.trace.messages), default=ok.timestamp)
+            if end - ok.timestamp <= NAT_BINDING:
+                continue
+            times = (
+                [ok.timestamp]
+                + [
+                    m.timestamp
+                    for m in ctx.trace.messages
+                    if m.src == req.src and m.timestamp > ok.timestamp
+                ]
+                + [end]
+            )  # silence up to the end of the capture counts
+            if max(b - a for a, b in zip(times, times[1:], strict=False)) <= NAT_BINDING:
                 continue
             yield finding(
                 "SIP-REGISTER-EXPIRY-EXCEEDS-NAT", call,
@@ -194,7 +233,8 @@ def udp_oversize(ctx: Context) -> Iterable[Finding]:
     for call in ctx.calls:
         worst = None
         for m in call.messages:
-            if m.transport != "UDP":
+            # RFC 3261 section 18.1.1 binds requests; a response follows its request.
+            if m.transport != "UDP" or not m.is_request:
                 continue
             if m.size >= MTU_THRESHOLD and (worst is None or m.size > worst.size):
                 worst = m
@@ -277,8 +317,8 @@ def max_forwards_missing(ctx: Context) -> Iterable[Finding]:
 def max_forwards_low(ctx: Context) -> Iterable[Finding]:
     for call in ctx.calls:
         for m in call.messages:
-            if not m.is_request or m.to.tag:
-                continue
+            if not m.is_request or m.to.tag or m.method == "OPTIONS":
+                continue  # OPTIONS with Max-Forwards 0 queries the next hop (RFC 3261 11)
             mf = m.get("max-forwards")
             if mf and mf.strip().isdigit() and int(mf) < 20:
                 yield finding("SIP-MAX-FORWARDS-LOW", call,
@@ -299,6 +339,19 @@ def via_loop(ctx: Context) -> Iterable[Finding]:
             # address — common enough that it made this critical check unusable.
             sent_by = [f"{v.host}:{v.port or 5060}" for v in m.vias if v.host]
             dupes = {h for h in sent_by if sent_by.count(h) > 1}
+            # A spiral is not a loop (RFC 3261 section 16.3 step 4): the request comes
+            # back to the same element with a different Request-URI. The earlier pass
+            # is the same request with a shorter Via stack.
+            if dupes and any(
+                o.is_request
+                and o.method == m.method
+                and o.call_id == m.call_id
+                and o.cseq_number == m.cseq_number
+                and len(o.vias) < len(m.vias)
+                and o.request_uri != m.request_uri
+                for o in call.messages
+            ):
+                continue
             if dupes:
                 yield finding(
                     "SIP-VIA-LOOP", call,
