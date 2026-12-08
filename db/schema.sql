@@ -3,6 +3,7 @@
 -- Layer 2 (sip_method, response_code, header_field, header_usage, timer) is structured
 --   protocol facts, part extracted / part curated.
 -- Layer 3 (diagnostic_check) is the bot's failure-mode catalog, curated and RFC-cited.
+-- Layer 4 (mining_run, review, check_candidate) records how the checks were found.
 
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
@@ -101,6 +102,8 @@ CREATE TABLE header_usage (
     method      TEXT NOT NULL,   -- ACK BYE CAN INV OPT REG
     requirement TEXT NOT NULL,   -- m | m* | o | c | t | * | -
     proxy_flags TEXT,            -- a d m r combination from the table
+    rfc_number  INTEGER,         -- the RFC whose table the row comes from
+    section     TEXT,            -- the section that introduces that table
     UNIQUE (header, applies_to, method)
 );
 
@@ -145,6 +148,73 @@ CREATE TABLE check_module (
     sha256     TEXT NOT NULL,
     loaded_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ---------------------------------------------------------------- layer 4: provenance
+-- How checks are found: the mining run over the rules, the reviews of what it kept,
+-- and every candidate check with the rules it rests on. Rebuilt from ingest/mine_rules.py
+-- and ingest/candidates.py at every load.
+CREATE TABLE IF NOT EXISTS mining_run (
+    name          TEXT PRIMARY KEY,            -- e.g. observable-required
+    description   TEXT NOT NULL,               -- the filter, in prose
+    script        TEXT NOT NULL,               -- the script in git that computes it
+    script_sha256 TEXT NOT NULL,
+    sources_sha256 TEXT NOT NULL,              -- mine_rules.py + candidates.py + headertables.py
+    funnel        JSONB NOT NULL,              -- [{step, remaining}] for the corpus as loaded
+    loaded_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS mining_rule (
+    run_name      TEXT NOT NULL REFERENCES mining_run(name) ON DELETE CASCADE,
+    rule_id       INTEGER NOT NULL REFERENCES normative_rule(id) ON DELETE CASCADE,
+    signals       TEXT[] NOT NULL,             -- what a capture shows: method, response, sdp ...
+    section_cited BOOLEAN NOT NULL,            -- a diagnostic_check already cites the section
+    PRIMARY KEY (run_name, rule_id)
+);
+
+CREATE TABLE IF NOT EXISTS review (
+    id         TEXT PRIMARY KEY,               -- e.g. 2026-12-08-observable-rules
+    run_name   TEXT,                           -- the mining_run it read
+    held_on    DATE NOT NULL,
+    requested  TEXT NOT NULL,                  -- what was asked, in the asker's words
+    scope      TEXT NOT NULL,                  -- what was read, in what order
+    outcome    TEXT NOT NULL,
+    counts     JSONB NOT NULL                  -- the funnel as it stood that day
+);
+
+CREATE TABLE IF NOT EXISTS check_candidate (
+    id              TEXT PRIMARY KEY,          -- the proposed check id, FIX-..., EXCLUDED-...
+    review_id       TEXT NOT NULL REFERENCES review(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL CHECK (kind IN ('new', 'fix', 'excluded')),
+    tier            TEXT CHECK (tier IN ('A', 'B', 'C')),
+    status          TEXT NOT NULL
+                    CHECK (status IN ('proposed', 'accepted', 'implemented', 'rejected')),
+    category        TEXT,
+    severity        TEXT,
+    title           TEXT NOT NULL,
+    catches         TEXT NOT NULL,
+    rationale       TEXT,
+    false_positives TEXT,
+    check_ids       TEXT[] NOT NULL DEFAULT '{}',   -- checks it became or changes
+    decided_on      DATE,
+    decision        TEXT
+);
+
+CREATE TABLE IF NOT EXISTS check_candidate_rule (
+    candidate_id TEXT NOT NULL REFERENCES check_candidate(id) ON DELETE CASCADE,
+    rfc_number   INTEGER NOT NULL,
+    section      TEXT NOT NULL,
+    quote        TEXT NOT NULL,                -- as written in ingest/candidates.py
+    rule_id      INTEGER REFERENCES normative_rule(id) ON DELETE SET NULL,   -- found at load
+    PRIMARY KEY (candidate_id, rfc_number, section, quote)
+);
+
+CREATE OR REPLACE VIEW v_candidate_rule AS
+SELECT c.id AS candidate, c.status, c.tier,
+       'RFC' || cr.rfc_number || ' §' || cr.section AS citation,
+       n.keyword, coalesce(n.text, cr.quote) AS text, cr.rule_id IS NOT NULL AS resolved
+FROM check_candidate c
+JOIN check_candidate_rule cr ON cr.candidate_id = c.id
+LEFT JOIN normative_rule n ON n.id = cr.rule_id;
 
 -- Free-text notes that don't fit elsewhere (interop lore, vendor quirks).
 -- Two kinds share this table: curated notes, regenerated from ingest/curated.py on

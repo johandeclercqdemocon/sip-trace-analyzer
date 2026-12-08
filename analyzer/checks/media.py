@@ -230,7 +230,11 @@ def hold_inconsistent(ctx: Context) -> Iterable[Finding]:
                     if m is None:
                         continue
                     addr = sdp.address_for(m)
-                    if addr and is_unspecified(addr):
+                    # With ICE, c=0.0.0.0 is the placeholder of RFC 9429 section 5.2.1
+                    # and RFC 8839 section 5.1, not hold: RFC 8839 section 4.4.1.1.1
+                    # has ICE agents hold with sendonly/inactive only.
+                    ice = sdp.attr_for(m, "ice-ufrag") is not None or bool(m.attrs("candidate"))
+                    if addr and is_unspecified(addr) and not ice:
                         legacy.append(msg)
                     elif sdp.direction_for(m) in ("sendonly", "inactive"):
                         modern.append(msg)

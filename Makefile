@@ -42,7 +42,7 @@ samples: $(VENV)  ## Write example captures with known faults to tests/data/ (tr
 	@echo "Drag any of these onto http://localhost:$(WEB_PORT), or run:"
 	@echo "  ./.venv/bin/python analyze.py tests/data/missing_ack.pcap"
 
-docs: $(VENV)  ## Regenerate docs/checks.md from the catalog and the code
+docs: $(VENV)  ## Regenerate docs/checks.md and docs/candidates.md
 	$(PY) scripts/gen-checks-doc.py
 
 corpus:  ## Refresh the bundled RFC corpus from rfc-editor.org (needs network)

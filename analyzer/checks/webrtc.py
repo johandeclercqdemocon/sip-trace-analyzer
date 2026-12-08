@@ -83,8 +83,10 @@ def ice_credentials_missing(ctx: Context) -> Iterable[Finding]:
 
 
 # ---------------------------------------------------------------- DTLS
-_VALID_ANSWER = {"active": {"passive", "holdconn"}, "passive": {"active", "holdconn"},
-                 "actpass": {"active", "passive", "holdconn"}, "holdconn": {"holdconn"}}
+# RFC 4145 lets a TCP answer say holdconn; RFC 8842 section 5.1 forbids holdconn for a
+# DTLS association, in an offer or an answer, so it is never a valid DTLS role.
+_VALID_ANSWER = {"active": {"passive"}, "passive": {"active"},
+                 "actpass": {"active", "passive"}, "holdconn": set()}
 
 
 @check("SDP-DTLS-SETUP-INVALID")
@@ -103,7 +105,10 @@ def dtls_setup_invalid(ctx: Context) -> Iterable[Finding]:
                 if answered not in _VALID_ANSWER.get(offered, {answered}):
                     bad.setdefault((offered, answered), []).append(f"m={am.kind} (section {i + 1})")
             for (offered, answered), sections in bad.items():
-                why = ("an answer must choose a role, and actpass is not one"
+                why = ("RFC 8842 section 5.1 forbids holdconn for DTLS; to pause media "
+                       "use a direction attribute instead"
+                       if "holdconn" in (offered, answered) else
+                       "an answer must choose a role, and actpass is not one"
                        if answered == "actpass" else
                        "both ends now wait for, or both start, the DTLS handshake")
                 yield finding("SDP-DTLS-SETUP-INVALID", call,

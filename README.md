@@ -3,7 +3,7 @@
 Give it a SIP capture; it tells you what is wrong with each call, and which RFC
 section says so.
 
-- **97 checks** covering SIP signalling, SDP offer/answer, RTP media, NAT,
+- **99 checks** covering SIP signalling, SDP offer/answer, RTP media, NAT,
   authentication, WebRTC (ICE, DTLS, BUNDLE), STIR/SHAKEN caller identity, and PSTN
   interworking.
 - **A knowledge base of 303 RFCs** (SIP, SDP, RTP, WebRTC: 11,096 sections and
@@ -43,7 +43,8 @@ and tells you what to fix.
 |---|---|
 | [INSTALL.md](INSTALL.md) | installing, updating, settings, troubleshooting |
 | [docs/configuration.md](docs/configuration.md) | every configuration file, and which ones to leave alone |
-| [docs/checks.md](docs/checks.md) | all 97 checks: what each detects, its RFCs, where its code is, and how the set grew |
+| [docs/checks.md](docs/checks.md) | all 99 checks: what each detects, its RFCs, where its code is, and how the set grew |
+| [docs/candidates.md](docs/candidates.md) | where checks come from: the rules a capture can show, every candidate check, and what was decided |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | how the code works, adding checks and RFCs |
 | [docs/corpus.md](docs/corpus.md) | which RFCs are in the knowledge base, and why |
 
@@ -87,6 +88,7 @@ Read any cited section in full with `./.venv/bin/python kb.py section 3261 13.2.
 | delete all traces and start clean | `make reset` |
 | analyse from the command line | `./.venv/bin/python analyze.py capture.pcap` (after `make dev`) |
 | run one check, from the logic in the database | `./.venv/bin/python kb.py run SIP-ACK-MISSING capture.pcap` |
+| see where a check came from, or what could be added | `./.venv/bin/python kb.py candidates` |
 | list every command | `make help` |
 
 The command-line tool exits with **1** when it finds anything critical or major, so
@@ -160,11 +162,13 @@ file mixing link layers is reported — that usually means two capture points we
 ./.venv/bin/python kb.py check --category media
 ./.venv/bin/python kb.py rule "ACK for 2xx" --kw MUST
 ./.venv/bin/python kb.py section 3261 17.1.3
-./.venv/bin/python kb.py headers INVITE
+./.venv/bin/python kb.py headers INVITE          # what an INVITE must carry (also PRACK, SUBSCRIBE ...)
 ./.venv/bin/python kb.py timers
 ./.venv/bin/python kb.py attr ice-ufrag          # any SDP attribute: usage, mux category, RFCs
 ./.venv/bin/python kb.py iana rport              # every IANA SIP, SDP, RTP and event registry
 ./.venv/bin/python kb.py rfcs --area webrtc -v   # the corpus, and why each RFC is in it
+./.venv/bin/python kb.py mining                  # how many RFC rules a capture can show
+./.venv/bin/python kb.py candidates              # candidate checks found in them, and decisions
 ./.venv/bin/python kb.py run SIP-ACK-MISSING capture.pcap   # run checks from the database
 ./.venv/bin/python analyze.py capture.pcap --from-db       # the whole analysis, same
 ```
@@ -178,13 +182,15 @@ Postgres listens on `localhost:55432`, this computer only (`siptrace` / `siptrac
 | `normative_rule` | 18 229 | every RFC 2119 MUST/SHOULD/MAY sentence, tagged by topic |
 | `response_code` | 75 | IANA registry + RFC 3261 §21 verbatim + curated diagnostics |
 | `header_field` | 134 | IANA registry + RFC 3261 §20 summaries |
-| `header_usage` | 390 | RFC 3261 Tables 2 and 3, machine-readable |
+| `header_usage` | 863 | the header applicability tables of RFC 3261 and of the RFCs defining PRACK, UPDATE, SUBSCRIBE, NOTIFY, MESSAGE, PUBLISH and INFO, each row with its RFC and section |
 | `sip_method` | 14 | curated behavioural flags |
 | `timer` | 14 | RFC 3261 Table 4 + what each timer causes in a trace |
-| `diagnostic_check` | 97 | the failure catalog, all 97 implemented, each row with the check's code (module, function, line, source) |
-| `check_module` | 9 | every module of `analyzer/checks/`, source and SHA-256: the copy `--from-db` and `kb.py run` execute |
+| `diagnostic_check` | 99 | the failure catalog, all 99 implemented, each row with the check's code (module, function, line, source) |
+| `check_module` | 10 | every module of `analyzer/checks/`, source and SHA-256: the copy `--from-db` and `kb.py run` execute |
 | `kb_note` | 18 | interop lore that does not fit a single check, including the browser SDP no RFC defines |
 | `iana_entry` | 2 010 | the IANA SIP, SDP, RTP and event-package registries as published (`iana/*.xml`) |
+| `mining_rule` | 1 981 | the required rules a capture can show, as `ingest/mine_rules.py` selects them: where new checks are looked for |
+| `check_candidate` | 45 | every candidate check a rule review produced, its rules, risks and decision (`ingest/candidates.py`, [docs/candidates.md](docs/candidates.md)) |
 
 ## Web UI
 
@@ -293,7 +299,7 @@ loop from the other side: no check can report a finding the catalog cannot expla
 
 ## What it checks
 
-97 checks across capture quality, signalling, routing, NAT, auth, registration,
+99 checks across capture quality, signalling, routing, NAT, auth, registration,
 timers, SDP and RTP.
 The ones that matter most in practice:
 
@@ -373,7 +379,9 @@ Makefile                  make help lists every target
 db/schema.sql             baseline schema; db/migrations/ for changes after that
 rfc/  iana/               303 RFCs as text, IANA registries as CSV and XML (committed)
 ingest/rfcparse.py        RFC text -> sections + normative rules
-ingest/header_tables.py   RFC 3261 Tables 2/3 -> rows
+analyzer/headertables.py  every RFC's header applicability table -> rows
+ingest/mine_rules.py      the required rules a capture can show
+ingest/candidates.py      the rule reviews and every candidate check
 ingest/curated.py         the curated diagnostic knowledge
 ingest/load_*.py          loaders + citation validation
 scripts/fetch-corpus.sh   refresh the bundled corpus (make corpus)
@@ -386,7 +394,7 @@ analyzer/sdp.py           SDP parsing
 analyzer/readers.py       pcap and text log readers, format detection
 analyzer/ocom.py          OCOM message-flow HTML export reader
 analyzer/model.py         transactions, dialogs, offer/answer, RTP streams
-analyzer/checks/          the 97 checks
+analyzer/checks/          the 99 checks
 analyzer/registry.py      the IANA registries for the checks, read from iana/*.xml
 analyzer/report.py        findings joined to the knowledge base
 api/  web/                HTTP API and React UI

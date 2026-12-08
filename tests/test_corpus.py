@@ -144,3 +144,13 @@ def test_checks_doc_is_current():
     spec.loader.exec_module(gen)
     current = (ROOT / "docs" / "checks.md").read_text(encoding="utf-8")
     assert current == gen.render(), "docs/checks.md is out of date: run make docs"
+
+
+def test_candidates_doc_is_current():
+    """docs/candidates.md is generated; run `make docs` after changing ingest/candidates.py."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gen_checks_doc", ROOT / "scripts" / "gen-checks-doc.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    current = (ROOT / "docs" / "candidates.md").read_text(encoding="utf-8")
+    assert current == gen.render_candidates(), "docs/candidates.md is out of date: run make docs"

@@ -119,6 +119,25 @@ def webrtc_ice_dtls(path: pathlib.Path = DATA / "webrtc-dtls.pcap") -> tuple[pat
             {"SDP-ICE-CREDENTIALS-MISSING", "SDP-DTLS-SETUP-INVALID", "SDP-DTLS-FINGERPRINT-MISSING"})
 
 
+def webrtc_holdconn(path: pathlib.Path = DATA / "webrtc-holdconn.pcap") -> tuple[pathlib.Path, set[str]]:
+    """The answer says a=setup:holdconn, valid for TCP (RFC 4145) but forbidden for a
+    DTLS association by RFC 8842 section 5.1."""
+    return (_call(path, "webrtc-holdconn@example.net", offer_sdp(), answer_sdp(setup="holdconn"),
+                  tcp=True),
+            {"SDP-DTLS-SETUP-INVALID"})
+
+
+def webrtc_placeholder_address(path: pathlib.Path = DATA / "webrtc-placeholder.pcap"
+                               ) -> tuple[pathlib.Path, set[str]]:
+    """A trickle-ICE offer with the c=IN IP4 0.0.0.0 placeholder of RFC 9429 section
+    5.2.1, answered sendonly. With ICE, 0.0.0.0 is not legacy hold, so this is not
+    hold signalled two ways. Nothing may be reported."""
+    offer = offer_sdp().replace(f"c=IN IP4 {CALLER}", "c=IN IP4 0.0.0.0")
+    answer = answer_sdp().replace("a=sendrecv\na=msid:stream1 audio1",
+                                  "a=sendonly\na=msid:stream1 audio1", 1)
+    return _call(path, "webrtc-placeholder@example.net", offer, answer, tcp=True), set()
+
+
 def webrtc_bundle(path: pathlib.Path = DATA / "webrtc-bundle.pcap") -> tuple[pathlib.Path, set[str]]:
     """Offer: BUNDLE names a mid that does not exist, audio requires rtcp-mux, tls-id
     differs across bundled media. Answer: keeps rejected video in its BUNDLE group and
@@ -226,5 +245,5 @@ def q850(path: pathlib.Path = DATA / "q850.pcap") -> tuple[pathlib.Path, set[str
     return b.write(path), {"SIP-REASON-CAUSE-MISMATCH"}
 
 
-ALL = [webrtc_clean, webrtc_ice_dtls, webrtc_bundle, webrtc_rtp_details, webrtc_datachannel,
+ALL = [webrtc_clean, webrtc_ice_dtls, webrtc_holdconn, webrtc_placeholder_address, webrtc_bundle, webrtc_rtp_details, webrtc_datachannel,
        registry_values, stir, q850]
