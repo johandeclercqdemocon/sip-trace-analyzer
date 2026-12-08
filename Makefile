@@ -11,10 +11,13 @@ help:  ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
 		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
-.venv:
-	python3 -m venv .venv
+# Installed once, and again whenever requirements-dev.txt changes (e.g. after git pull).
+VENV := .venv/.installed
+$(VENV): requirements-dev.txt
+	@test -x $(PY) || python3 -m venv .venv
 	$(PIP) install -q -U pip
 	$(PIP) install -q -r requirements-dev.txt
+	@touch $@
 
 setup:  ## First run: check this computer, then build and start everything
 	@test -f .env || cp .env.example .env
@@ -28,9 +31,11 @@ setup:  ## First run: check this computer, then build and start everything
 doctor:  ## Check Docker, ports and files; says how to fix what is wrong
 	@./scripts/doctor.sh
 
-dev: .venv  ## Developer extras: virtualenv with the loaders, CLI and test suite
+dev: $(VENV)  ## Developer extras: virtualenv with the loaders, CLI and test suite
+	@echo "Developer tools are ready in .venv (already up to date if nothing was installed)."
+	@echo "Try: ./.venv/bin/python analyze.py tests/data/missing_ack.pcap   (make samples first)"
 
-samples: .venv  ## Write example captures with known faults to tests/data/ (try them first)
+samples: $(VENV)  ## Write example captures with known faults to tests/data/ (try them first)
 	@$(PY) -c "import sys; sys.path.insert(0, '.'); from tests import scenarios; \
 		import os; paths = [os.path.relpath(s()[0]) for s in scenarios.ALL]; print('\n'.join(sorted(paths)))"
 	@echo
@@ -59,14 +64,14 @@ load:  ## Rebuild the knowledge base inside the api container (safe to re-run)
 	docker compose exec -T api python /app/ingest/load_protocol.py
 	docker compose exec -T api python /app/ingest/load_iana.py
 
-test: .venv  ## Run the analyser test suite
+test: $(VENV)  ## Run the analyser test suite
 	$(PY) -m pytest tests/ -q
 
-lint: .venv  ## Check Python style and the frontend types
+lint: $(VENV)  ## Check Python style and the frontend types
 	$(PY) -m ruff check .
 	cd web && npm run build >/dev/null && echo "web: typecheck + build ok"
 
-fmt: .venv  ## Apply the safe automatic fixes
+fmt: $(VENV)  ## Apply the safe automatic fixes
 	$(PY) -m ruff check --fix .
 
 ps:  ## Show container status
