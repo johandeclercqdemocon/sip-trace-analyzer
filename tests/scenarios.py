@@ -870,3 +870,8 @@ ALL = [clean_call, missing_ack, nat_private, codec_mismatch, auth_loop, invite_t
        update_refused, require_rejected, redirect_ignored, early_media_on_180,
        rel100_broken, non_invite_failure, no_max_forwards,
        ocom_export, ocom_bad_media, ocom_varied_topologies]
+
+# The registry, WebRTC, STIR/SHAKEN and Q.850 scenarios live in their own module.
+from .scenarios_standards import ALL as _STANDARDS  # noqa: E402
+
+ALL += _STANDARDS

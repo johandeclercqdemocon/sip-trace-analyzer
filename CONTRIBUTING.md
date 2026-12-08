@@ -28,7 +28,7 @@ make test lint
  analyzer/model.py ────── Call → Transaction → Dialog → SdpExchange
         │                 RTP packets → RtpStream
         ▼
- analyzer/checks/ ─────── 71 checks, each yielding Findings
+ analyzer/checks/ ─────── 97 checks, each yielding Findings
         │
         ▼
  analyzer/report.py ───── joins findings to the knowledge base (severity,
@@ -141,6 +141,16 @@ Titles, publication dates and Obsoletes come from the RFC text, never from a lis
 The IANA registries (`iana/*.xml`) are refreshed the same way and loaded by
 `ingest/load_iana.py`; `sdp_attribute` and `rtp_header_extension` are views over them.
 
+## Registry checks and vendor values
+
+The `registered.py` checks compare a trace with the IANA registries in `iana/*.xml`,
+through `analyzer/registry.py`, and report anything unregistered as **major**. When a
+real stack sends an unregistered value that is legitimate in practice, add it to
+`VENDOR` in `analyzer/registry.py` **and** explain it in a `kb_note` in
+`ingest/curated.py`; `test_every_vendor_value_is_documented_in_a_note` fails otherwise.
+Never weaken the check itself. Where an RFC allows something its IANA entry has not
+caught up with (`ice-options` at media level), use `USAGE_OVERRIDES` with the section.
+
 ## Adding a knowledge-base column
 
 `db/schema.sql` is the baseline and only runs on an empty database. For a change to
@@ -162,12 +172,13 @@ idempotently (`ADD COLUMN IF NOT EXISTS`).
 | `analyzer/model.py` | transactions, dialogs, offer/answer pairing, RTP streams |
 | `analyzer/checks/base.py` | the `@check` registry, `Finding`, `Context`, RFC timer constants |
 | `analyzer/checks/*.py` | the checks themselves |
+| `analyzer/registry.py` | the IANA registries read for the registry checks, `VENDOR` exemptions, `USAGE_OVERRIDES` |
 | `analyzer/report.py` | findings joined to the knowledge base; text and JSON rendering |
 | `ingest/` | RFC parsing and the loaders; `curated.py` is the hand-written knowledge |
 | `api/` | FastAPI app; `consult.py` is the only file that calls Anthropic |
 | `web/src/` | React UI |
 | `db/` | `schema.sql` baseline plus `migrations/` |
-| `tests/` | `builder.py` writes pcaps, `scenarios.py` plants faults |
+| `tests/` | `builder.py` writes pcaps (UDP, and TCP for large SDP), `scenarios.py` and `scenarios_standards.py` plant faults |
 
 ---
 

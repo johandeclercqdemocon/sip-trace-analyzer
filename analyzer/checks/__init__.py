@@ -1,3 +1,12 @@
 """Importing this package registers every check."""
-from . import dialogs, media, routing, signalling  # noqa: F401
+from . import (  # noqa: F401
+    dialogs,
+    identity,
+    interworking,
+    media,
+    registered,
+    routing,
+    signalling,
+    webrtc,
+)
 from .base import REGISTRY, Context, Finding, run_all  # noqa: F401

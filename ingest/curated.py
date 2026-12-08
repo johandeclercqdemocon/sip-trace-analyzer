@@ -1035,6 +1035,244 @@ CHECKS: list[tuple] = [
      "has no early media indicator, so with no negotiated session it is entitled to discard the "
      "stream and generate ringback locally.",
      ["RFC3960#3.2", "RFC3960#3.3", "RFC3261#13.2.1"], "medium"),
+
+    # ------------------------------------------------------------ registry (IANA)
+    # Severity major by decision: an unregistered value is a configuration fault until
+    # shown otherwise. Values real stacks send and kb_note documents are exempt
+    # (analyzer/registry.py VENDOR).
+    ("SDP-ATTR-UNREGISTERED", "registry", "major",
+     "SDP attribute not in the IANA registry",
+     "An a= line the far end does not recognise; the feature it should negotiate silently does not happen.",
+     "An attribute name in any SDP of the call that is neither in the IANA attribute-name registry "
+     "nor a documented vendor attribute.",
+     ["typo in the attribute name", "proprietary vendor attribute",
+      "attribute from an expired draft that never reached the registry"],
+     "Check the spelling against `kb.py attr`; for a vendor attribute, confirm the peer supports it "
+     "or remove it from the profile.",
+     ["RFC8866#5.13", "RFC8866#8.2.4"], "high"),
+
+    ("SDP-ATTR-WRONG-LEVEL", "registry", "major",
+     "SDP attribute placed at a level its registration does not allow",
+     "A session-only attribute inside an m= section, or a media-only one before the first m= line.",
+     "The attribute is registered, and its registered usage does not include the level where it appears.",
+     ["SDP built by string concatenation in the wrong order", "SBC or B2BUA rewriting the SDP",
+      "attribute moved between levels by a newer spec than the implementation follows"],
+     "Move the attribute to the level its registration names (`kb.py attr <name>` shows it).",
+     ["RFC8866#6", "RFC8866#8.2.4.1"], "high"),
+
+    ("SDP-PROTO-UNREGISTERED", "registry", "major",
+     "Media transport protocol not in the IANA registry",
+     "The answerer rejects the m= line (port 0) or the whole offer with 488.",
+     "The <proto> field of an m= line is not a registered transport protocol.",
+     ["misspelt profile, e.g. RTP/SAFP for RTP/SAVPF", "vendor-specific transport"],
+     "Use a registered protocol identifier; for DTLS-SRTP that is UDP/TLS/RTP/SAVP or UDP/TLS/RTP/SAVPF.",
+     ["RFC8866#5.14", "RFC8866#8.2.3"], "high"),
+
+    ("SDP-BWTYPE-UNREGISTERED", "registry", "major",
+     "Bandwidth type not in the IANA registry",
+     "The bandwidth limit the sender meant to set is ignored by the receiver.",
+     "A b= line whose type is neither registered (CT, AS, RS, RR, TIAS) nor an X- experimental type.",
+     ["typo", "vendor bandwidth modifier"],
+     "Use AS or TIAS for a media bitrate, RS and RR for RTCP bandwidth.",
+     ["RFC8866#5.8", "RFC8866#8.2.5"], "high"),
+
+    ("SDP-RTCP-FB-UNKNOWN", "registry", "major",
+     "RTCP feedback value not registered",
+     "NACK, PLI or FIR recovery the sender relies on is not active: frozen or blocky video after loss.",
+     "An a=rtcp-fb type, or an ack/nack/ccm parameter, that no registry and no documented browser value holds.",
+     ["typo", "vendor feedback message"],
+     "Use registered feedback types; check which ones both sides list.",
+     ["RFC4585#4.2"], "high"),
+
+    ("SDP-EXTMAP-URI-UNKNOWN", "registry", "major",
+     "RTP header extension URI not registered",
+     "The extension (audio level, timing, stream id) is not negotiated and not used on the media.",
+     "An a=extmap URI that is neither in the IANA RTP header extension registry nor a documented "
+     "browser extension.",
+     ["vendor extension", "draft URI that was later registered under another name"],
+     "Use the registered URN for the extension, or confirm the peer understands the vendor one.",
+     ["RFC8285#5", "RFC8285#7"], "high"),
+
+    ("SDP-GROUP-SEMANTICS-UNKNOWN", "registry", "major",
+     "Media grouping semantics not registered",
+     "The answer comes back without the a=group line; the media is not grouped (no BUNDLE, no FEC pairing).",
+     "An a=group semantics token that is not in the IANA group-semantics registry.",
+     ["typo, e.g. 'bundle' with a stray character", "vendor grouping"],
+     "Use registered semantics: BUNDLE, LS, FID, FEC-FR, DUP and the others `kb.py iana` lists.",
+     ["RFC5888#5", "RFC5888#9.2"], "high"),
+
+    ("SIP-OPTION-TAG-UNKNOWN", "registry", "major",
+     "SIP option tag not in the IANA registry",
+     "In Require or Proxy-Require: the request fails with 420 Bad Extension. In Supported: an extension "
+     "nobody can agree to.",
+     "A token in Require, Proxy-Require, Supported or Unsupported that is not a registered option tag.",
+     ["typo", "vendor extension tag", "tag from an expired draft"],
+     "Remove the tag from Require; keep vendor tags only in Supported and only towards peers that know them.",
+     ["RFC3261#19.2", "RFC3261#8.2.2.3"], "high"),
+
+    ("SIP-EVENT-PACKAGE-UNKNOWN", "registry", "major",
+     "SIP event package not in the IANA registry",
+     "SUBSCRIBE answered with 489 Bad Event, or NOTIFYs the receiver discards.",
+     "An Event or Allow-Events value whose package (and template-packages) are not registered and not "
+     "a documented vendor package.",
+     ["vendor package not supported by the peer", "typo in the package name"],
+     "Use a registered package (`kb.py iana <name>`); vendor packages only between devices that support them.",
+     ["RFC6665#8.2.1", "RFC6665#5.4.1"], "high"),
+
+    ("SIP-URI-PARAM-UNREGISTERED", "registry", "major",
+     "SIP URI parameter not in the IANA registry",
+     "A routing or feature hint is dropped at the first element that does not know it.",
+     "A parameter after the host part of a SIP URI (Request-URI, From, To, Contact, Route, Record-Route) "
+     "that is not registered and not a documented vendor parameter.",
+     ["vendor parameter", "header parameter written inside the URI by mistake (missing <>)"],
+     "Check whether the parameter belongs outside the <> as a header parameter; otherwise confirm "
+     "every hop needs and keeps it.",
+     ["RFC3261#19.1.1"], "high"),
+
+    # ------------------------------------------------------------ WebRTC, ICE, DTLS, BUNDLE
+    ("SDP-ICE-CREDENTIALS-MISSING", "webrtc", "critical",
+     "ICE candidates without usable ice-ufrag/ice-pwd",
+     "ICE never completes: no STUN connectivity check is answered, and the call has no media.",
+     "A media section with a=candidate lines but no ice-ufrag or ice-pwd at media or session level, "
+     "or a ufrag outside 4-256 or a pwd outside 22-256 characters.",
+     ["gateway copying candidates without credentials", "credentials truncated by an SBC",
+      "credentials put on only one of several media sections"],
+     "Every ICE-enabled media section needs both credentials, at media or session level, of legal length.",
+     ["RFC8839#5.4", "RFC8445#5.3"], "high"),
+
+    ("SDP-DTLS-SETUP-INVALID", "webrtc", "major",
+     "DTLS roles in offer and answer do not complement each other",
+     "No DTLS handshake: both ends wait for the other, or both send ClientHello; no SRTP keys, no audio.",
+     "An answer with a=setup:actpass, or an answer role that does not complement the offer's "
+     "(active with active, passive with passive).",
+     ["gateway echoing the offer's setup value", "B2BUA bridging two DTLS legs without fixing roles"],
+     "The answerer must choose active or passive; actpass belongs only in an offer.",
+     ["RFC4145#4.1", "RFC8842#5.3"], "high"),
+
+    ("SDP-DTLS-FINGERPRINT-MISSING", "webrtc", "critical",
+     "DTLS media without a certificate fingerprint",
+     "The DTLS handshake fails or the peer refuses media from an unauthenticated certificate.",
+     "A non-rejected media section with a TLS/DTLS transport (UDP/TLS/RTP/SAVPF, UDP/DTLS/SCTP ...) and no "
+     "a=fingerprint at media or session level.",
+     ["SBC stripping attributes it does not know", "SDES-only endpoint answering a DTLS offer"],
+     "Add a=fingerprint to every DTLS offer and answer.",
+     ["RFC8122#5", "RFC8842#5.3", "RFC5763#5"], "high"),
+
+    ("SDP-BUNDLE-MID-MISSING", "webrtc", "major",
+     "a=group refers to media that does not exist, or media lacks a=mid",
+     "BUNDLE (or any grouping) is not applied: separate ports per media, failing behind NATs or firewalls "
+     "that only opened one.",
+     "With an a=group line present, an m= line without a=mid, or a group tag that matches no m= line's mid.",
+     ["mid attributes stripped by an intermediary", "m= lines renumbered without updating the group"],
+     "Keep a=mid on every m= line and keep the group's tags in step with them.",
+     ["RFC5888#6"], "high"),
+
+    ("SDP-BUNDLE-ANSWER-INCONSISTENT", "webrtc", "major",
+     "Answer's BUNDLE group breaks the answer rules",
+     "Media in the bundle that one side considers rejected, or a bundle the offerer cannot map.",
+     "The answer's group:BUNDLE contains a mid not in the offer's group, a mid whose m= line has port 0, "
+     "or the answer contains a=bundle-only.",
+     ["answerer rejecting media but leaving it in the group", "answerer copying bundle-only from the offer"],
+     "A rejected m= section leaves the group and gets port 0; bundle-only appears only in offers.",
+     ["RFC9143#7.3.1", "RFC9143#7.3.3"], "high"),
+
+    ("SDP-BUNDLE-MUX-VIOLATION", "webrtc", "minor",
+     "Bundled media sections disagree on an IDENTICAL attribute",
+     "One shared transport cannot honour two values; the receiver applies one and the other media misbehaves.",
+     "Within one BUNDLE group, an attribute of the IDENTICAL multiplexing category appears with different "
+     "values in different m= sections. Repetition with the same value is allowed (RFC 8843 behaviour).",
+     ["media sections generated independently and bundled afterwards"],
+     "Give IDENTICAL-category attributes one value across the bundle, or carry them only in the tagged m= section.",
+     ["RFC8859#4.3", "RFC9143#7.1.3"], "medium"),
+
+    ("SDP-RTCP-MUX-ONLY-REJECTED", "webrtc", "major",
+     "Offer requires rtcp-mux; the answer accepts media without it",
+     "The offerer has no separate RTCP port and disables the media; often audio that never starts.",
+     "The offer's m= section has a=rtcp-mux-only and the answer accepts it (non-zero port) without "
+     "a=rtcp-mux, or the answer itself contains a=rtcp-mux-only.",
+     ["legacy SIP endpoint answering a WebRTC offer", "SBC removing a=rtcp-mux"],
+     "Answer with a=rtcp-mux, or reject the m= line with port 0.",
+     ["RFC8858#4.3", "RFC8858#4.4"], "high"),
+
+    ("SDP-EXTMAP-ID-CONFLICT", "webrtc", "major",
+     "One RTP header extension ID mapped to two URIs",
+     "Receivers misread header extensions: wrong audio levels, broken stream identification, bad bandwidth estimates.",
+     "Within one media section (session-level mappings included), the same extmap ID maps to different URIs.",
+     ["SDP assembled from two sources", "renumbering by an intermediary"],
+     "Each ID once per media section.",
+     ["RFC8285#5"], "high"),
+
+    ("SDP-RTX-APT-INVALID", "webrtc", "minor",
+     "Retransmission payload type points at nothing",
+     "Retransmissions (RTX) arrive but cannot be matched to the stream they repair; loss recovery fails.",
+     "An rtx rtpmap whose fmtp has no apt=, or whose apt names a payload type not on the m= line.",
+     ["payload types removed from the m= line without their rtx companions"],
+     "Keep each rtx payload type with the codec payload type it repairs.",
+     ["RFC4588#8.6"], "high"),
+
+    ("SDP-SIMULCAST-RID-UNDECLARED", "webrtc", "minor",
+     "Simulcast names a stream with no a=rid",
+     "The undeclared simulcast layers are not negotiated; only the declared ones flow.",
+     "An a=simulcast list containing a rid-id with no a=rid line of that id in the same media section.",
+     ["rid lines removed by an intermediary", "mismatched layer names"],
+     "Declare every simulcast layer with a=rid.",
+     ["RFC8853#5.1", "RFC8851#4"], "high"),
+
+    ("SDP-SCTP-SYNTAX-MISMATCH", "webrtc", "major",
+     "Data channel offered and answered in different SCTP syntaxes",
+     "The data channel never opens; audio and video may still work.",
+     "One side uses the pre-RFC 8841 form (a=sctpmap, DTLS/SCTP), the other the RFC 8841 form "
+     "(a=sctp-port, UDP/DTLS/SCTP).",
+     ["old gateway or browser interworking with a current one"],
+     "Answer in the syntax of the offer, or upgrade the legacy side to RFC 8841.",
+     ["RFC8841#4.4.2", "RFC8841#5"], "high"),
+
+    # ------------------------------------------------------------ STIR/SHAKEN
+    ("SIP-IDENTITY-STALE", "identity", "major",
+     "Signed request older than the verifier's freshness window",
+     "Calls rejected with 403 (stale Date) or shown as unverified, typically after long transit or clock drift.",
+     "The PASSporT iat and the Date header more than 60 s apart, or, in a capture with wall-clock time, "
+     "the request seen more than 60 s after its Date.",
+     ["signer's clock wrong", "request queued or retried long after signing", "Date rewritten by an intermediary"],
+     "Synchronise clocks (NTP) at the signer; sign as late as possible before sending.",
+     ["RFC8224#6.2", "RFC8224#6.2.2"], "high"),
+
+    ("SIP-IDENTITY-TN-MISMATCH", "identity", "major",
+     "PASSporT signs numbers the request does not carry",
+     "Verification fails: the call is shown unverified or rejected with 438.",
+     "The orig tn matches neither From nor P-Asserted-Identity, or no dest tn matches To or the "
+     "Request-URI (digits compared after removing visual separators).",
+     ["number not canonicalized to E.164 before signing", "From rewritten after signing (diversion, SBC)"],
+     "Canonicalize to E.164 before signing, and sign after the last number rewrite.",
+     ["RFC8224#4.1", "RFC8224#8.3"], "high"),
+
+    ("SIP-IDENTITY-REJECTED", "identity", "major",
+     "Verification service rejected the request",
+     "Call fails with 428, 436, 437, 438, or 403 citing a stale Date.",
+     "A response with one of the codes a STIR verification service uses for failures.",
+     ["no Identity header where policy requires one (428)", "certificate URL unreachable (436)",
+      "certificate not trusted (437)", "signature invalid (438)"],
+     "Map the code to its cause; for 436 fetch the info= URL yourself, for 438 check SIP-IDENTITY-TN-MISMATCH.",
+     ["RFC8224#6.2.2"], "high"),
+
+    ("SIP-IDENTITY-ATTESTATION", "identity", "info",
+     "SHAKEN attestation level",
+     "How much the originating carrier vouched for the caller: A full, B partial, C gateway.",
+     "Each Identity header with ppt=shaken, reported once per call and level.",
+     ["informational"],
+     "B or C on calls from your own customers means the originating carrier cannot tie them to the number.",
+     ["RFC8588#4"], "high"),
+
+    # ------------------------------------------------------------ PSTN interworking
+    ("SIP-REASON-CAUSE-MISMATCH", "interworking", "minor",
+     "Q.850 cause in Reason contradicts the SIP response code",
+     "The PSTN side and the SIP side give different reasons for the same failure: misleading CDRs, "
+     "wrong announcements, wrong retry behaviour.",
+     "A final response (other than 487) whose Reason carries a Q.850 cause that neither RFC 3398 table "
+     "maps to that status, or cause 16 (normal clearing) on a failure response.",
+     ["gateway with a non-default cause mapping", "cause copied from another call leg"],
+     "Align the gateway's cause mapping with RFC 3398, or document the deliberate deviation.",
+     ["RFC3398#7.2.4.1", "RFC3398#8.2.6.1", "RFC6432#3"], "medium"),
 ]
 
 # ---------------------------------------------------------------- interop lore
@@ -1095,9 +1333,10 @@ NOTES: list[tuple] = [
      "actually use. RFC 8888 (rtcp-fb ack ccfb) is the IETF standard for the same job. transport-cc is not "
      "an IANA rtcp-fb value; a receiver that does not understand it must ignore it.",
      ["RFC8888#3", "RFC8888#6", "RFC4585#4.2"], "vendor: Google, draft-holmer-rmcat-transport-wide-cc"),
-    ("webrtc-sdp", "a=rtcp-fb:<pt> goog-remb (receiver-estimated maximum bitrate) and the abs-send-time "
-     "header extension (a webrtc.org URI in a=extmap) are older Google congestion-control signals, "
-     "registered nowhere. Unknown rtcp-fb values must be ignored, and an answerer that does not understand "
+    ("webrtc-sdp", "a=rtcp-fb:<pt> goog-remb (receiver-estimated maximum bitrate) and goog-lntf (loss "
+     "notification), and the header extensions under http://www.webrtc.org/experiments/rtp-hdrext/ "
+     "(abs-send-time, playout-delay, video-timing and others) are Google signals registered nowhere; so "
+     "are the AV1 dependency-descriptor URI (aomediacodec.github.io) and the draft framemarking URI. Unknown rtcp-fb values must be ignored, and an answerer that does not understand "
      "an extmap URI should leave it out of the answer, so their absence on one side only means that side "
      "does not use them.", ["RFC4585#4.2", "RFC8285#7"], "vendor: Google"),
     ("webrtc-sdp", "fmtp parameters starting x-google- (x-google-min-bitrate, -max-bitrate, -start-bitrate "
@@ -1110,4 +1349,16 @@ NOTES: list[tuple] = [
      "both include it, so a pair changing after nomination is expected only when both sides advertised "
      "renomination.",
      ["RFC8445#8.1.1", "RFC8839#5.6"], "vendor: draft-thatcher-ice-renomination"),
+
+    # SIP values that devices send but no IANA registry holds (analyzer/registry.py VENDOR).
+    ("vendor-sip", "Event packages check-sync (provisioning resync: Polycom, Yealink, Grandstream, "
+     "Asterisk), as-feature-event (BroadWorks feature synchronisation: DND, forwarding), keep-alive "
+     "(out-of-dialog NOTIFY used by trunks as a heartbeat), talk and hold (remote call control, e.g. "
+     "Snom, Yealink) and line-seize (shared line appearance drafts) are vendor packages: never "
+     "registered, widely deployed, and supported only between devices that implement them.",
+     ["RFC6665#5.4.1", "RFC6665#8.2.1"], "vendor: device manufacturers"),
+    ("vendor-sip", "Contact URI parameters rinstance (X-Lite, Zoiper and other softphones: a per-install "
+     "instance id) and line (Snom, Yealink: which line registered) are vendor parameters. Registrars "
+     "store them opaquely as part of the binding; nothing routes on them.",
+     ["RFC3261#19.1.1"], "vendor: softphones and desk phones"),
 ]
