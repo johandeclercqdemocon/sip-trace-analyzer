@@ -1,271 +1,294 @@
 # Installing SIP Trace Analyzer
 
-Three containers — Postgres, a FastAPI backend, and nginx serving the React
-frontend. One command brings all three up and builds the knowledge base.
+Follow the steps in order. Each one says what to type, what you should see, and what
+to do if you see something else. If you get stuck anywhere, run:
 
-**No network access is needed after cloning.** The RFC corpus and IANA registries
-ship with the repository, and the API builds its knowledge base from them on first
-start. Docker will pull its base images the first time, so do that once on a
-connected machine if the target is offline.
+```bash
+make doctor
+```
+
+It checks Docker, the ports and the files, changes nothing, and tells you in plain
+words what to fix.
 
 ---
 
-## 1. Requirements
+## Step 1 — Install Docker
 
-| | Minimum | Check with |
-|---|---|---|
-| Docker Engine / Desktop | 24 | `docker --version` |
-| Docker Compose | v2 | `docker compose version` |
-| Free ports | 8080, 55432 | see *Changing ports* |
-| Disk | ~2 GB | images and uploads |
+Docker is the only thing you need. You do **not** need Python, Postgres or Node.
 
-That is the whole list. **Python is not required to install or run SIP Trace Analyzer** — it is
-only needed for the developer extras (test suite and the two command-line tools),
-which are optional and covered in step 5.
+| Your computer | What to install |
+|---|---|
+| macOS | Docker Desktop: `brew install --cask docker`, or download it from docker.com. Then open it once (`open -a Docker`) and wait until the whale icon in the menu bar stops moving. |
+| Linux | Docker Engine **and** the Compose plugin, from docker.com or your distribution. Then run `sudo usermod -aG docker $USER`, **log out and log back in**. |
+| Windows | Use WSL2 (Ubuntu) with Docker Desktop, and follow the Linux steps inside the Ubuntu terminal. |
 
-Works on Linux and macOS, on both Intel and Apple Silicon: every base image is
-published for `amd64` and `arm64`.
-
-### macOS
+Check it:
 
 ```bash
-brew install --cask docker      # or download Docker Desktop
-open -a Docker                  # start it, and wait for the whale to settle
+docker --version          # Docker version 24 or newer
+docker compose version    # Docker Compose version v2.x
 ```
 
-`make` comes with the Xcode command line tools (`xcode-select --install`). If you
-prefer not to install those, run the `docker compose` commands from the Makefile
-directly — they are plain Docker.
+> **If `docker compose` says "not a docker command"**, you have the old
+> `docker-compose`. Install the Compose plugin; the old one is not enough.
+>
+> **If you see "permission denied … docker.sock"** (Linux), you skipped the log out
+> and log in after `usermod`. Do that, then try again.
 
-### Linux
-
-Install Docker Engine and the Compose plugin from your distribution or from
-docker.com. Add yourself to the `docker` group, or prefix the commands with `sudo`.
-
-An Anthropic API key is **optional**. Upload, analysis, the message ladder and every
-export work without one — only the Consult button needs it.
+You also need `make` and `git`. On macOS run `xcode-select --install` once; on Linux
+they come with `sudo apt install make git` (or your distribution's equivalent).
 
 ---
 
-## 2. Get the code
+## Step 2 — Get the code
 
 ```bash
-git clone <your-remote> sip-trace-analyzer && cd sip-trace-analyzer
+git clone https://github.com/johandeclercqdemocon/sip-trace-analyzer.git
+cd sip-trace-analyzer
 ```
 
-You should have `docker-compose.yml`, `db/`, `api/`, `web/`, `analyzer/`, `ingest/`,
-`tests/`, and — already populated — `rfc/` (34 RFCs) and `iana/` (10 registries).
+Every command from here on is run **inside this `sip-trace-analyzer` folder**.
 
-Confirm the corpus came with it:
+Check that the RFCs came with it:
 
 ```bash
-ls rfc/*.txt | wc -l      # 33
+ls rfc/*.txt | wc -l      # 303
 ```
+
+> **Fewer than 303?** Some files were deleted. Restore them with
+> `git checkout -- rfc/`.
 
 ---
 
-## 3. Configure (optional)
-
-```bash
-cp .env.example .env
-```
-
-Edit `.env` and paste your key **into that file yourself** — nothing else reads it,
-and it is git-ignored:
-
-```
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
-Skip this entirely to run without the consult feature.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | *(empty)* | Enables the Consult button. Nothing else uses it. |
-| `SIPTRACE_CONSULT_MODEL` | `claude-opus-5` | Model used for a consult |
-| `SIPTRACE_CONSULT_EFFORT` | `medium` | `low` / `medium` / `high` / `xhigh` / `max` |
-| `SIPTRACE_MAX_UPLOAD_MB` | `200` | Upload ceiling (also raise `client_max_body_size` in `web/nginx.conf`) |
-
----
-
-## 4. Start it
+## Step 3 — Start it
 
 ```bash
 make setup
 ```
 
-or, without `make`:
+This does four things: creates your settings file `.env`, runs `make doctor`, builds
+the three containers (database, API, web page), and waits until everything answers.
 
-```bash
-docker compose up -d --build
-```
-
-The first build compiles the frontend and pulls base images — a few minutes. On
-first start the API applies its migrations and loads the knowledge base from the
-bundled corpus, which takes a couple of seconds and is logged:
+**The first time takes a few minutes** (Docker downloads and builds images). The
+last line you should see is:
 
 ```
-applied migration 001_trace_archive.sql
-knowledge base is empty; loading the bundled corpus…
-loaded 1440 sections, 3252 normative rules
-0 unresolved citation(s)
-knowledge base ready
+ready: http://localhost:8080
 ```
 
-**`0 unresolved citation(s)` is the line that matters.** It means every RFC citation
-in the diagnostic catalog resolves to a section actually present in the corpus.
-
-Open **http://localhost:8080**. The sidebar should read `65 checks · 1,440 RFC
-sections`.
+> **If it stops with "Fix the items marked FIX above"**, do what the FIX line says,
+> then run `make setup` again.
+>
+> **If it says "the api did not become healthy within a minute"**, run `make logs`
+> and read the last lines. On a very slow machine the first start can take longer:
+> wait a minute and run `make doctor`.
 
 ---
 
-## 5. Developer extras (optional)
+## Step 4 — Check it works
 
-Only needed to run the test suite or the `analyze.py` / `kb.py` command line tools.
-Requires Python 3.11 or newer (`python3 --version`; on macOS `brew install python`).
+Open **http://localhost:8080** in your browser. At the bottom of the sidebar you
+should read:
+
+```
+97 checks · 11,096 RFC sections
+```
+
+> **"knowledge base unreachable" instead?** The database is still loading (about ten
+> seconds on the first start). Refresh the page. Still there after a minute? `make logs`.
+
+Now give it something to analyse. You need example captures with known problems;
+this writes about thirty of them to `tests/data/`. It needs Python 3.11 or newer
+(`python3 --version`), and it installs the developer extras the first time:
 
 ```bash
-make dev            # virtualenv + dev dependencies
-make test           # 30 passed
-make lint
-./.venv/bin/python analyze.py capture.pcap
-./.venv/bin/python kb.py code 481
+make samples
 ```
+
+Drag **`tests/data/missing_ack.pcap`** onto the page. You should get three findings:
+two critical (the 200 OK was never acknowledged, and no audio flowed) and one major
+(the 200 OK was retransmitted). Each finding names the RFC sections behind it.
+
+Done. Everything after this point is optional.
 
 ---
 
-## Verifying the install
+## Optional — the Consult button
 
-```bash
-curl -s localhost:8080/api/health
-```
+Consult sends a summary of a trace's findings (never the capture itself) to
+Anthropic's API and asks for an interpretation. It is the **only** feature that
+uses the internet, and it needs an API key.
 
-```json
-{"ok":true,"checks":65,"sections":1440,"traces":0,"anthropic_key_present":true}
-```
+1. Open the file `.env` in this folder with any text editor.
+2. Put your key after `ANTHROPIC_API_KEY=` on the first setting line, with no spaces:
+   `ANTHROPIC_API_KEY=sk-ant-...`
+3. Save the file, then run `make up`.
 
-Then generate a fixture with a known fault and upload it through the UI:
-
-```bash
-make dev
-./.venv/bin/python -c "import sys;sys.path.insert(0,'.');from tests import scenarios;scenarios.nat_private()"
-```
-
-Drag `tests/data/nat.pcap` onto the drop zone — four findings, three critical.
+Leave the key empty to stay fully offline; everything else works the same.
 
 ---
 
-## Day-to-day
+## Optional — the command-line tools
 
-| Task | Command |
+`make samples` already installed them. They read the knowledge base from the running
+database, so **`make up` must be running** first.
+
+```bash
+./.venv/bin/python analyze.py tests/data/missing_ack.pcap     # analyse a capture
+./.venv/bin/python analyze.py capture.pcap --ladder           # plus the message ladder
+./.venv/bin/python kb.py attr ice-ufrag                       # look up an SDP attribute
+./.venv/bin/python kb.py code 488                             # what a response code means
+make test                                                     # the test suite: all passed
+```
+
+`analyze.py` exit codes, for scripts and CI:
+
+| Exit code | Meaning |
 |---|---|
-| Start | `make up` |
-| Stop, keeping data | `make down` |
-| Logs | `make logs` |
-| Rebuild after code changes | `make up` |
-| Rebuild the knowledge base | `make load` |
-| Refresh the RFC corpus from the internet | `make corpus` then `make load` |
-| Wipe and start over | `make reset` |
-| psql shell | `make shell-db` |
-
-`make help` lists every target.
-
-### Frontend development
-
-For hot reload, run the frontend outside Docker against the containerised API:
-
-```bash
-cd web && npm install && npm run dev      # http://localhost:5173
-```
-
-`vite.config.ts` proxies `/api` to `localhost:8000`, so also publish the API port by
-adding `ports: ["8000:8000"]` to the `api` service.
+| 0 | analysed; nothing critical or major |
+| 1 | analysed; at least one critical or major finding |
+| 2 | the file contains no SIP the analyser can read |
+| 3 | the knowledge base is not reachable: run `make up` |
 
 ---
 
-## Persistence
+## Everyday use
 
-Data lives in two named Docker volumes, not in the containers:
+| I want to… | Type |
+|---|---|
+| start it | `make up` |
+| stop it (all data kept) | `make down` |
+| check what is wrong | `make doctor` |
+| see what it is doing | `make logs` (Ctrl+C to stop watching) |
+| update to the latest version | `git pull` then `make up` |
+| rebuild the knowledge base | `make load` |
+| delete all traces and start clean | `make reset` |
+| list every command | `make help` |
 
-| Volume | Holds | Survives |
+**After `git pull`, always run `make up`.** It rebuilds what changed; if the update
+brought new RFCs, the knowledge base reloads itself on start (about ten seconds).
+
+> **`git pull` says "There is no tracking information for the current branch"?**
+> Run this once: `git branch --set-upstream-to=origin/main main`, then `git pull` again.
+
+---
+
+## Settings
+
+All settings live in `.env` (created from `.env.example` by `make setup`). After
+changing one, run `make up`.
+
+| Setting | Default | What it does |
 |---|---|---|
-| `sip-trace-analyzer_siptrace-pgdata` | knowledge base, traces, consults, candidate facts | restart, `down`, reboot |
-| `sip-trace-analyzer_siptrace-uploads` | the uploaded capture files | same |
+| `SIPTRACE_WEB_PORT` | `8080` | Port of the web page. Change it if 8080 is taken. |
+| `SIPTRACE_WEB_BIND` | `127.0.0.1` | Who can open the web page. See *Who can reach it* below. |
+| `SIPTRACE_DB_PORT` | `55432` | Port of the database on this computer. |
+| `SIPTRACE_MAX_UPLOAD_MB` | `200` | Largest capture you can upload, in MB. |
+| `ANTHROPIC_API_KEY` | *(empty)* | Turns on the Consult button. |
+| `SIPTRACE_CONSULT_MODEL` | `claude-opus-5` | Model Consult uses. |
+| `SIPTRACE_CONSULT_EFFORT` | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. |
+| `SIPTRACE_CONSULT_MAX_TOKENS` | `16000` | Longest answer a consult may return. |
 
-Both are destroyed by `docker compose down -v` (`make reset`), which is safe — the
-next start rebuilds the knowledge base from the bundled corpus automatically.
+The command-line tools read `SIPTRACE_DB_PORT` from `.env` themselves. To point them
+at a different database altogether, set `SIPTRACE_DSN`.
 
-**Schema changes no longer need a wipe.** `db/schema.sql` is the baseline for a fresh
-database; anything after that goes in `db/migrations/NNN_name.sql` and is applied at
-API startup, recorded in `schema_migration` so it runs once. See CONTRIBUTING.md.
-
----
-
-## Changing ports
-
-Both are in `docker-compose.yml`:
-
-```yaml
-web:
-  ports: ["8080:80"]        # the UI
-db:
-  ports: ["55432:5432"]     # only needed if you want psql from the host
-```
-
-If you change the Postgres port and run the loaders from the host, point them at it:
-
-```bash
-SIPTRACE_DSN=postgresql://siptrace:siptrace@localhost:15432/siptrace ./.venv/bin/python ingest/load_rfcs.py
-```
+Every configuration file in the project, what it controls and whether to touch it:
+**[docs/configuration.md](docs/configuration.md)**.
 
 ---
 
-## What talks to the network
+## Who can reach it
+
+By default **only this computer** can open the web page and the database. That is
+deliberate: there is no login, and uploaded captures are usually customer data.
+
+To let colleagues on your network open the web page, set `SIPTRACE_WEB_BIND=0.0.0.0`
+in `.env` and run `make up`. Do this only on a network you trust: anyone who can
+reach the port can read every uploaded trace. The database stays on this computer
+whatever you set.
+
+---
+
+## What uses the network
 
 | Action | Leaves the machine |
 |---|---|
-| Install, start, build the knowledge base | **Nothing** (after the Docker base images are pulled) |
-| Upload, analyse, ladder, export, KB queries | **Nothing** |
-| `make corpus` | Fetches from rfc-editor.org and iana.org — only when you ask |
-| **Consult** | One request to the Anthropic API, per click, after a confirmation step |
+| Install, start, build the knowledge base | **Nothing** (after Docker downloaded its images) |
+| Upload, analyse, ladder, export, knowledge-base queries | **Nothing** |
+| `make corpus` | Downloads RFCs and IANA registries, only when you run it |
+| **Consult** | One request to the Anthropic API per click, after a confirmation |
 
 A consult sends the diagnostic catalog, the knowledge-base notes, and this trace's
 findings and call summaries. **It does not send the capture file, message bodies, or
-any other trace.** The confirmation panel shows the payload description and a cost
-estimate first, and that estimate is computed locally — preparing a consult makes no
-network request at all.
+any other trace.** The confirmation panel shows what will be sent and a cost estimate
+first; preparing it makes no network request at all. What the model answers is held
+for your review and reaches the knowledge base only when you approve it and its RFC
+citations check out.
 
-Anything the model returns is quarantined in `kb_fact_candidate`. It reaches the
-knowledge base only when you approve it *and* its RFC citations resolve against the
-local corpus.
+---
+
+## Where the data lives
+
+In two Docker volumes, not in the containers, so stopping, rebuilding and rebooting
+keep everything:
+
+| Volume | Holds |
+|---|---|
+| `sip-trace-analyzer_siptrace-pgdata` | the knowledge base, analysed traces, consults, your reviewed notes |
+| `sip-trace-analyzer_siptrace-uploads` | the uploaded capture files |
+
+`make reset` deletes both and starts clean. The knowledge base rebuilds itself from
+the files in the repository; **uploaded traces, consults and reviewed notes are gone
+for good.**
 
 ---
 
 ## Troubleshooting
 
-**Sidebar says "knowledge base unreachable"** — the API cannot reach Postgres, or the
-bootstrap load failed. `make logs`.
+Start with `make doctor`. If that says "Nothing to fix", find your symptom here.
 
-**`0 unresolved citation(s)` shows a non-zero count** — the corpus is incomplete.
-`ls rfc/*.txt | wc -l` should print 33; restore the missing files or run
-`make corpus`.
+| You see | Do this |
+|---|---|
+| `make: command not found` | macOS: `xcode-select --install`. Linux: `sudo apt install make`. |
+| `permission denied … docker.sock` | Linux: `sudo usermod -aG docker $USER`, log out, log in. |
+| `Cannot connect to the Docker daemon` | Start Docker Desktop (macOS) or `sudo systemctl start docker` (Linux). |
+| `port is already allocated` / `address already in use` | Another program uses the port. Set `SIPTRACE_WEB_PORT` (or `SIPTRACE_DB_PORT`) to a free one in `.env`, then `make up`. `make doctor` says which. |
+| The page does not open at all | Is it running? `make ps`. Using another port? Open `http://localhost:<your port>`. |
+| A colleague cannot open the page | By design: see *Who can reach it*. |
+| Sidebar: "knowledge base unreachable" | Wait ten seconds and refresh. Still there: `make logs`. |
+| Upload: "file exceeds 200 MB" or "413 Request Entity Too Large" | Raise `SIPTRACE_MAX_UPLOAD_MB` in `.env`, then `make up`. |
+| Upload: "could not analyse that file" or "no SIP messages found" | The file holds no SIP the analyser can read. SIP over TLS cannot be read without decryption keys. Check a pcap with `tshark -r file.pcap -Y sip \| head`. |
+| CLI: "The knowledge base is not reachable" | The tools need the running database: `make up`. |
+| CLI: `./.venv/bin/python: No such file` | Run `make dev` (or `make samples`) once. |
+| A finding says a value is not in the IANA registry, but you know the device sends it on purpose | It is a vendor extension. Either fix the configuration, or add it to the vendor list: see CONTRIBUTING.md, *Registry checks and vendor values*. |
+| Consult button greyed out | No key in `.env`, or you did not run `make up` after adding it. |
+| Consult fails with 502 | `make logs` shows Anthropic's actual error. |
+| Apple Silicon: "image platform mismatch" | A stale image: `docker compose build --no-cache`, then `make up`. |
+| Anything else | `make logs`, and look at the last 20 lines. |
 
-**Upload returns "could not analyse that file"** — the file has no parseable SIP. For
-a pcap, check with `tshark -r file.pcap -Y sip | head`. SIP over TLS cannot be read
-without decryption.
+---
 
-**Consult button disabled** — `ANTHROPIC_API_KEY` is not set in `.env`, or the
-container has not restarted since you set it: `docker compose up -d --force-recreate api`.
+## Uninstalling
 
-**Consult fails with 502** — read the real error: `make logs`.
+```bash
+docker compose down -v --rmi local    # containers, data volumes and built images
+cd .. && rm -rf sip-trace-analyzer
+```
 
-**Port 8080 already in use** — change the `web` port mapping and restart. On macOS,
-also check that nothing else (AirPlay Receiver uses 5000, not 8080) has claimed it:
-`lsof -i :8080`.
+---
 
-**Apple Silicon: "image platform mismatch"** — every base image here is multi-arch,
-so this normally means a stale cached image. `docker compose build --no-cache`.
+## For developers
 
-**`make` not found on macOS** — `xcode-select --install`, or run the `docker compose`
-commands from the Makefile directly.
+`make dev` creates `.venv` with the test suite, linters and loaders. `make test` and
+`make lint` must pass before a change goes in. How the code is organised and the rules
+that keep findings honest are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+For live reloading of the web page, run the frontend outside Docker against the
+containerised API:
+
+```bash
+cd web && npm install && npm run dev      # http://localhost:5173
+```
+
+`web/vite.config.ts` sends `/api` to `localhost:8000`, so also publish the API port by
+adding `ports: ["127.0.0.1:8000:8000"]` to the `api` service in `docker-compose.yml`.

@@ -1,3 +1,6 @@
+# Python tooling settings: the linter (ruff, make lint) and the test runner
+# (pytest, make test). Runtime dependencies are not here: see api/requirements.txt
+# for the containers and requirements-dev.txt for the host.
 [project]
 name = "sip-trace-analyzer"
 version = "1.0.0"

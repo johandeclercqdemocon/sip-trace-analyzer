@@ -21,10 +21,10 @@ ATTESTATION = {"A": "full attestation: the signer knows the caller and their rig
                "B": "partial attestation: the signer knows the caller, not their right to the number",
                "C": "gateway attestation: the signer only knows where the call entered its network"}
 REJECTIONS = {
-    428: "Use Identity Header: the verifier requires a signed request and this one had none it accepts",
-    436: "Bad Identity Info: the verifier could not fetch the certificate named in info=",
-    437: "Unsupported Credential: the verifier does not accept the signer's certificate",
-    438: "Invalid Identity Header: no Identity header in the request held a valid PASSporT",
+    428: "the verifier requires a signed request and this one had none it accepts",
+    436: "the verifier could not fetch the certificate named in info=",
+    437: "the verifier does not accept the signer's certificate",
+    438: "no Identity header in the request held a valid PASSporT",
 }
 
 
@@ -128,7 +128,7 @@ def identity_rejected(ctx: Context) -> Iterable[Finding]:
                 continue
             meaning = REJECTIONS.get(m.status)
             if meaning is None and m.status == 403 and "stale" in m.reason.lower():
-                meaning = "Forbidden for a stale Date: older than the verifier's freshness policy"
+                meaning = "the Date is older than the verifier's freshness policy allows"
             if meaning:
                 yield finding("SIP-IDENTITY-REJECTED", call,
                               f"{m.status} {m.reason} to {m.method}: {meaning}.", m,

@@ -173,6 +173,7 @@ idempotently (`ADD COLUMN IF NOT EXISTS`).
 | `analyzer/checks/base.py` | the `@check` registry, `Finding`, `Context`, RFC timer constants |
 | `analyzer/checks/*.py` | the checks themselves |
 | `analyzer/registry.py` | the IANA registries read for the registry checks, `VENDOR` exemptions, `USAGE_OVERRIDES` |
+| `docs/configuration.md` | every configuration file and threshold, in one place |
 | `analyzer/report.py` | findings joined to the knowledge base; text and JSON rendering |
 | `ingest/` | RFC parsing and the loaders; `curated.py` is the hand-written knowledge |
 | `api/` | FastAPI app; `consult.py` is the only file that calls Anthropic |

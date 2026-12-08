@@ -61,7 +61,9 @@ def main() -> int:
     try:
         knowledge = Knowledge.load()
     except Exception as exc:                                  # noqa: BLE001
-        print(f"knowledge base unavailable ({exc}); run ./rebuild.sh", file=sys.stderr)
+        print("The knowledge base is not reachable, and findings need it for their titles,\n"
+              "severities and citations. Start it with: make up   (still failing? make doctor)\n"
+              f"  detail: {exc}", file=sys.stderr)
         return 3
 
     notes = list(trace.notes)

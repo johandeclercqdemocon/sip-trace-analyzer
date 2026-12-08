@@ -419,7 +419,7 @@ def rtp_sequence_gap(ctx: Context) -> Iterable[Finding]:
         if len(s.packets) < 20 or s.lost == 0:
             continue
         ratio = s.loss_ratio
-        if ratio < 0.005:
+        if ratio < LOSS_THRESHOLD:
             continue
         gaps = s.sequence_gaps()
         biggest = max(n for _, n in gaps)
@@ -489,7 +489,7 @@ def rtp_jitter_high(ctx: Context) -> Iterable[Finding]:
         if len(s.packets) < 50:
             continue
         j = s.jitter()
-        if j > 30.0:
+        if j > JITTER_THRESHOLD_MS:
             yield _stream_finding(
                 ctx, "RTP-JITTER-HIGH", s,
                 f"{s.src} -> {s.dst} (ssrc 0x{s.ssrc:08x}) shows {j:.1f} ms interarrival "
@@ -501,8 +501,8 @@ def rtp_jitter_high(ctx: Context) -> Iterable[Finding]:
 # capturing it. The thresholds match the packet-level checks above so that the same
 # call reads the same way whichever form its media arrived in - what changes is the
 # evidence line, which names the probe rather than a packet count.
-LOSS_THRESHOLD = 0.005          # as RTP-SEQUENCE-GAP
-JITTER_THRESHOLD_MS = 30.0      # as RTP-JITTER-HIGH
+LOSS_THRESHOLD = 0.005          # RTP-SEQUENCE-GAP and MEDIA-REPORTED-LOSS
+JITTER_THRESHOLD_MS = 30.0      # RTP-JITTER-HIGH and MEDIA-REPORTED-JITTER
 MOS_THRESHOLD = 3.6             # below 'satisfied' on the ITU-T P.800 scale
 
 

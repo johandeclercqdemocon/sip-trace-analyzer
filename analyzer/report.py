@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
 import textwrap
 from dataclasses import dataclass, field
 
@@ -12,7 +13,26 @@ from .checks.base import Finding
 from .model import Call, RtpStream
 from .readers import Trace
 
-DSN = os.environ.get("SIPTRACE_DSN", "postgresql://siptrace:siptrace@localhost:55432/siptrace")
+
+def _default_dsn() -> str:
+    """SIPTRACE_DSN if set; otherwise the local database on the port .env chose.
+
+    The CLI tools run on the host, where .env is not loaded into the environment, so
+    a changed SIPTRACE_DB_PORT is read from the file itself.
+    """
+    if os.environ.get("SIPTRACE_DSN"):
+        return os.environ["SIPTRACE_DSN"]
+    port = os.environ.get("SIPTRACE_DB_PORT")
+    env_file = pathlib.Path(__file__).parent.parent / ".env"
+    if not port and env_file.exists():
+        for line in env_file.read_text().splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "SIPTRACE_DB_PORT" and value.strip():
+                port = value.strip()
+    return f"postgresql://siptrace:siptrace@localhost:{port or '55432'}/siptrace"
+
+
+DSN = _default_dsn()
 
 SEVERITY_ORDER = {"critical": 0, "major": 1, "minor": 2, "info": 3}
 
