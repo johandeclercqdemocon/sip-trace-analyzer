@@ -69,27 +69,12 @@ class Builder:
         self.packets.append(pkt)
 
     # ---- RTP ---------------------------------------------------------------
-    def rtp(
-        self,
-        t0: float,
-        src: str,
-        dst: str,
-        sport: int,
-        dport: int,
-        *,
-        ssrc: int = 0x11223344,
-        count: int = 100,
-        pt: int = 0,
-        ptime: float = 0.02,
-        start_seq: int = 1000,
-        drop: set[int] | None = None,
-        payload_size: int = 160,
-        pause: tuple[int, float] | None = None,
-        mark_pause: bool = True,
-        clock: int = 8000,
-        start_ts: int = 0,
-        dtmf: tuple[int, int, int] | None = None,
-    ) -> None:
+    def rtp(self, t0: float, src: str, dst: str, sport: int, dport: int, *,
+            ssrc: int = 0x11223344, count: int = 100, pt: int = 0,
+            ptime: float = 0.02, start_seq: int = 1000, drop: set[int] | None = None,
+            payload_size: int = 160, pause: tuple[int, float] | None = None,
+            mark_pause: bool = True, clock: int = 8000, start_ts: int = 0,
+            dtmf: tuple[int, int, int] | None = None) -> None:
         """Emit one RTP stream.
 
         pause: (index, seconds) — the sender goes quiet before that packet, so
@@ -117,15 +102,10 @@ class Builder:
                 # An RFC 4733 event: its own payload type, the timestamp of the event's
                 # first packet held for every packet of the event (section 2.3.4).
                 ppt, pts = dtmf[2], (ts - (i - dtmf[0]) * int(ptime * clock_rate)) & 0xFFFFFFFF
-            header = struct.pack(
-                "!BBHII", 0x80, ppt | (0x80 if marker else 0), seq & 0xFFFF, pts, ssrc
-            )
-            pkt = (
-                _ether()
-                / IP(src=src, dst=dst)
-                / UDP(sport=sport, dport=dport)
-                / Raw(header + b"\xd5" * payload_size)
-            )
+            header = struct.pack("!BBHII", 0x80, ppt | (0x80 if marker else 0),
+                                 seq & 0xFFFF, pts, ssrc)
+            pkt = (_ether() / IP(src=src, dst=dst) / UDP(sport=sport, dport=dport)
+                   / Raw(header + b"\xd5" * payload_size))
             pkt.time = clock - ptime
             self.packets.append(pkt)
 

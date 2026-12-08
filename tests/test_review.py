@@ -23,9 +23,7 @@ def test_review_regression(scenario):
     wrongly = sorted(c for c in must_not if c in found)
     assert not wrongly, f"still reported: {wrongly} (all: {sorted(found)})"
     for check_id in must:
-        assert found[check_id] == 1, (
-            f"{check_id} reported {found[check_id]} times, expected once"
-        )
+        assert found[check_id] == 1, f"{check_id} reported {found[check_id]} times, not once"
 
 
 def test_rtp_sequence_unwraps():
@@ -42,9 +40,8 @@ def test_rtp_sequence_unwraps():
     assert (s.lost, s.expected, s.sequence_gaps()) == (0, 500, [])
 
 
-@pytest.mark.parametrize(
-    "clock,step", [(8000, 160), (16000, 320), (48000, 960), (90000, 1800)]
-)
+@pytest.mark.parametrize("clock,step",
+                         [(8000, 160), (16000, 320), (48000, 960), (90000, 1800)])
 def test_rtp_clock_inferred(clock, step):
     from analyzer.model import RtpStream
     from analyzer.readers import RtpPacket

@@ -59,6 +59,43 @@ REVIEWS = [
             {"step": "existing checks at the time", "remaining": 97},
         ],
     },
+    {
+        "id": "2026-12-08-logic-review",
+        "held_on": "2026-12-08",
+        "run_name": None,
+        "requested": "now for every check, check it thoroughly for logic bugs. I insist on "
+                     "doing this thoroughly. Also a lot of components are SBC's, this means "
+                     "that they behave as a b2bua. Also for rtp.",
+        "scope": (
+            "Every check's code reread against the RFC sections it cites, module by module "
+            "(signalling, media, offer/answer, conformance, headers, dialogs, routing, "
+            "WebRTC, identity) and the model beneath them (transactions, dialogs, offer/"
+            "answer pairing, RTP streams). For each, the question was which ordinary network "
+            "behaviour it would misread: retransmissions, forking and spirals, an SBC acting "
+            "as a B2BUA that keeps Call-ID and tags on both legs, NAT traversal by latching, "
+            "rport and outbound, captures that start late or end early, RTP sequence and "
+            "timestamp wrap, clocks other than 8 kHz, RFC 4733 events. Most suspicions were "
+            "then tried with a trace built for them."),
+        "outcome": (
+            "Of 49 suspected bugs, 46 were fixed. 44 regression traces in "
+            "tests/scenarios_review.py cover most of them, each failing on the code before "
+            "the review; a few small fixes have no trace of their own (one finding per "
+            "retransmission in some checks, a capture ending right after a final, a 415 "
+            "refusing an encoding, a BYE whose dialog started before the capture). The worst: RTP sequence "
+            "numbers not unwrapped (any stream passing 65535 showed a gap of about 65,000 "
+            "packets), jitter computed at a fixed 8 kHz (opus, video and wideband all looked "
+            "broken), and SIP-BNC-MISUSE reporting every valid bnc Contact. Most of the rest "
+            "were SBC, NAT and retransmission cases reported as faults. Two were left open "
+            "and one could not be reproduced; they are the candidates below. No check was added or removed; the "
+            "catalog text of the changed checks was rewritten to match."),
+        "counts": [
+            {"step": "checks reread", "remaining": 137},
+            {"step": "suspected logic bugs written down", "remaining": 49},
+            {"step": "fixed", "remaining": 46},
+            {"step": "regression traces that fail on the code before the review",
+             "remaining": 44},
+        ],
+    },
 ]
 
 R = "2026-12-08-observable-rules"
@@ -506,5 +543,77 @@ for _c in CANDIDATES:
         _c["check_ids"] = _c["check_ids"] or [_c["id"]]
         _c["decided_on"] = "2026-12-08"
         _c["decision"] = BUILT_ALL_TIERS
+del _c
+
+# 2026-12-08, the logic review of every check ("now for every check, check it
+# thoroughly for logic bugs", with SBCs acting as B2BUAs and RTP in scope). Where it
+# changed a check built from a candidate, the candidate keeps what was proposed and
+# its decision says what was corrected; regressions in tests/scenarios_review.py.
+REVISED = {
+    "SIP-ACK-MISMATCH": "an ACK is matched to the INVITE holding a final with its To tag, "
+                        "so a forked call's 2xx ACK is not held against a failed fork",
+    "SIP-SIPS-CONTACT-DOWNGRADE": "REGISTER (whose Contact is a binding) is left out, and only "
+                                  "responses that form a dialog are checked",
+    "SIP-REGISTER-MALFORMED": "a contact's own expires parameter counts, so Contact;expires=0 "
+                              "without Expires removes a binding rather than adding one",
+    "SDP-AMR-PARAMS-CHANGED": "mode-change-capability/-neighbor, max-red and an absent "
+                              "mode-change-period are declarative (RFC 4867 8.3.1) and may "
+                              "differ; channels and a required mode-change-period=2 are added",
+    "SDP-CRYPTO-INVALID": "crypto with k= or keymgt is only an error in an answer (RFC 4568 "
+                          "7.5): an offer may carry both as alternatives",
+    "SDP-CODEC-UNREGISTERED": "registry clock rates are normal values, not fixed ones; only "
+                              "formats whose specification fixes the rate are held to it",
+    "SIP-BYE-STATE-INVALID": "dialogs whose forming INVITE is not in the capture are skipped",
+    "SIP-OVERLAP-500-NO-RETRY-AFTER": "only the overlaps that oblige Retry-After count: INVITE "
+                                      "during INVITE, UPDATE during UPDATE, offer during offer",
+    "SDP-PRECONDITION-NO-REQUIRE": "only offers (INVITE, UPDATE) are bound; an answer in a PRACK "
+                                   "or ACK is not",
+    "SIP-BNC-MISUSE": "a URI without a user part was read as having one (the host), so every "
+                      "valid bnc Contact was reported",
+    "SIP-RESPONSE-HEADER-MISSING": "no Contact owed by a 2xx to an in-dialog REFER, no Accept "
+                                   "by a 415 refusing an encoding or language",
+    "FIX-DTLS-HOLDCONN": "a bundled section without its own a=setup takes the tagged "
+                         "section's (RFC 9143)",
+    "FIX-HOLD-ICE-PLACEHOLDER": "only offers are counted: an a=inactive answer to a c=0.0.0.0 "
+                                "hold is not a second style",
+}
+for _c in CANDIDATES:
+    if _c["id"] in REVISED:
+        _c["decision"] += " Revised in the logic review of 2026-12-08: " + REVISED[_c["id"]] + "."
+del _c
+
+L = "2026-12-08-logic-review"
+CANDIDATES += [
+    C("FIX-NO-ROUTE-REINVITE", "fix", "B", "proposed", "routing", "major",
+      "SIP-NO-ROUTE-IN-DIALOG skips re-INVITE",
+      "An in-dialog re-INVITE sent without the dialog's route set is not reported, though "
+      "it is as much a target refresh as any other in-dialog request.",
+      [(3261, "12.2.1.1", "The UAC MUST add a Route header field containing the remainder")],
+      check_ids=["SIP-NO-ROUTE-IN-DIALOG"],
+      rationale="A miss, not a false positive: nothing is reported wrongly today.",
+      false_positives="Low; the route-set logic is already there for the other methods."),
+    C("FIX-RTP-CALL-ATTRIBUTION", "fix", "B", "proposed", "rtp", "minor",
+      "RTP findings attributed to the first call whose media address matches",
+      "When an SBC reuses a media port across calls in one capture, an RTP finding can be "
+      "labelled with the wrong call: the stream is matched to the first call whose "
+      "negotiated addresses contain its endpoint, not to the one active at the time.",
+      [(3264, "5.1", "It MUST be prepared to send and receive media for any sendrecv streams")],
+      check_ids=["RTP-SSRC-CHANGE", "RTP-SEQUENCE-GAP", "RTP-TIMESTAMP-JUMP",
+                 "RTP-JITTER-HIGH"],
+      rationale="Only the call label is wrong; the finding itself is right.",
+      false_positives="None; the fix is to match on time as well as address."),
+    C("FIX-SDP-VERSION-TWO-HOPS", "fix", "B", "rejected", "media", "minor",
+      "SDP-VERSION-NOT-INCREMENTED on the same SDP seen on two SBC hops",
+      "Suspected: an SBC that rewrites c= but not o= makes one SDP look like a changed "
+      "body with an unchanged version.",
+      [(3264, "8", "If the version in the origin line does not increment, the SDP MUST be "
+                   "identical")],
+      check_ids=["SDP-VERSION-NOT-INCREMENTED"], decided_on="2026-12-08",
+      decision="Not reproduced: a trace of an SBC forwarding the SDP with c= rewritten "
+               "and o= kept (sbc_rewrites_c_line in tests/scenarios_review.py) reports "
+               "nothing, before the review and after. Left as is."),
+]
+for _c in CANDIDATES[-3:]:
+    _c["review_id"] = L
 del _c
 

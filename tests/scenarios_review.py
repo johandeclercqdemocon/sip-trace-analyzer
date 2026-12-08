@@ -33,13 +33,9 @@ def retransmitted_491() -> tuple:
     cid = "rv-491@example.net"
     _call(b, cid, _pcmu(CALLER, A_MEDIA), _pcmu(CALLEE, B_MEDIA), bye=False)
     br = "z9hG4bK-reinv-3"
-    b.sip(
-        2.0,
-        CALLER,
-        CALLEE,
-        invite(cid, cseq=3, to_tag="bbb", branch=br,
-               body=_pcmu(CALLER, A_MEDIA, version=1, direction="sendonly")),
-    )
+    b.sip(2.0, CALLER, CALLEE,
+          invite(cid, cseq=3, to_tag="bbb", branch=br,
+                 body=_pcmu(CALLER, A_MEDIA, version=1, direction="sendonly")))
     b.sip(2.05, CALLEE, CALLER, response(491, "Request Pending", cid, cseq=3, branch=br))
     b.sip(2.55, CALLEE, CALLER, response(491, "Request Pending", cid, cseq=3, branch=br))
     b.sip(2.56, CALLER, CALLEE, request("ACK", cid, cseq=3, branch=br))
@@ -55,10 +51,8 @@ def retransmitted_401() -> tuple:
     b.sip(0.05, CALLEE, CALLER, response(401, "Unauthorized", cid, extra=chal))
     b.sip(0.55, CALLEE, CALLER, response(401, "Unauthorized", cid, extra=chal))
     b.sip(0.56, CALLER, CALLEE, request("ACK", cid, cseq=1, branch="z9hG4bK-inv-1"))
-    cred = (
-        'Authorization: Digest username="alice", realm="example.net", nonce="abc123", '
-        f'uri="sip:bob@{CALLEE}", response="0123456789abcdef0123456789abcdef"\n'
-    )
+    cred = ('Authorization: Digest username="alice", realm="example.net", nonce="abc123", '
+            f'uri="sip:bob@{CALLEE}", response="0123456789abcdef0123456789abcdef"\n')
     b.sip(0.6, CALLER, CALLEE,
           invite(cid, cseq=2, branch="z9hG4bK-inv-2", extra=cred, body=_pcmu(CALLER, A_MEDIA)))
     b.sip(0.7, CALLEE, CALLER,
@@ -75,25 +69,20 @@ def two_realms() -> tuple:
     b = Builder()
     cid = "rv-realms@example.net"
     b.sip(0.0, CALLER, CALLEE, invite(cid, body=_pcmu(CALLER, A_MEDIA)))
-    b.sip(
-        0.05,
-        CALLEE,
-        CALLER,
-        response(407, "Proxy Authentication Required", cid,
-                 extra='Proxy-Authenticate: Digest realm="edge", nonce="n1"\n'),
-    )
+    b.sip(0.05, CALLEE, CALLER,
+          response(407, "Proxy Authentication Required", cid,
+                   extra='Proxy-Authenticate: Digest realm="edge", nonce="n1"\n'))
     b.sip(0.06, CALLER, CALLEE, request("ACK", cid, cseq=1, branch="z9hG4bK-inv-1"))
-    p1 = 'Proxy-Authorization: Digest username="a", realm="edge", nonce="n1", uri="x", response="r"\n'
+    p1 = ('Proxy-Authorization: Digest username="a", realm="edge", nonce="n1", uri="x", '
+          'response="r"\n')
     b.sip(0.1, CALLER, CALLEE,
           invite(cid, cseq=2, branch="z9hG4bK-inv-2", extra=p1, body=_pcmu(CALLER, A_MEDIA)))
     b.sip(0.15, CALLEE, CALLER,
           response(401, "Unauthorized", cid, cseq=2, branch="z9hG4bK-inv-2",
                    extra='WWW-Authenticate: Digest realm="core", nonce="n2"\n'))
     b.sip(0.16, CALLER, CALLEE, request("ACK", cid, cseq=2, branch="z9hG4bK-inv-2"))
-    p2 = (
-        p1
-        + 'Authorization: Digest username="a", realm="core", nonce="n2", uri="x", response="r"\n'
-    )
+    p2 = p1 + ('Authorization: Digest username="a", realm="core", nonce="n2", uri="x", '
+               'response="r"\n')
     b.sip(0.2, CALLER, CALLEE,
           invite(cid, cseq=3, branch="z9hG4bK-inv-3", extra=p2, body=_pcmu(CALLER, A_MEDIA)))
     b.sip(0.3, CALLEE, CALLER,
@@ -124,13 +113,9 @@ def retransmitted_423() -> tuple:
           request("REGISTER", cid, cseq=2, ttag="", branch="z9hG4bK-reg-2",
                   target=f"sip:{CALLEE}", contact=f"<sip:alice@{CALLER}>",
                   extra="Expires: 600\n"))
-    b.sip(
-        1.05,
-        CALLEE,
-        CALLER,
-        response(200, "OK", cid, cseq=2, method="REGISTER", ttag="srv", branch="z9hG4bK-reg-2",
-                 contact=f"<sip:alice@{CALLER}>;expires=600"),
-    )
+    b.sip(1.05, CALLEE, CALLER,
+          response(200, "OK", cid, cseq=2, method="REGISTER", ttag="srv",
+                   branch="z9hG4bK-reg-2", contact=f"<sip:alice@{CALLER}>;expires=600"))
     return b.write(_out("423-retrans")), {"SIP-REGISTER-423-LOOP"}, set()
 
 
@@ -169,29 +154,27 @@ def register_refresh_with_challenges() -> tuple:
                   response(401, "Unauthorized", cid, cseq=1, method="REGISTER", ttag="srv",
                            caller=ip, branch=f"z9hG4bK-{cid}-1",
                            extra='WWW-Authenticate: Digest realm="r", nonce="x"\n'))
-            base["extra"] += (
-                'Authorization: Digest username="a", realm="r", nonce="x", uri="x", response="r"\n'
-            )
+            base["extra"] += ('Authorization: Digest username="a", realm="r", nonce="x", '
+                              'uri="x", response="r"\n')
             b.sip(t + off + 0.1, ip, CALLEE,
                   request("REGISTER", cid, cseq=2, branch=f"z9hG4bK-{cid}-2", **base))
-            b.sip(
-                t + off + 0.15,
-                CALLEE,
-                ip,
-                response(200, "OK", cid, cseq=2, method="REGISTER", ttag="srv", caller=ip,
-                         branch=f"z9hG4bK-{cid}-2", contact=f"<sip:alice@{ip}>;expires=3600"),
-            )
+            b.sip(t + off + 0.15, CALLEE, ip,
+                  response(200, "OK", cid, cseq=2, method="REGISTER", ttag="srv", caller=ip,
+                           branch=f"z9hG4bK-{cid}-2",
+                           contact=f"<sip:alice@{ip}>;expires=3600"))
     return b.write(_out("register-refresh")), {"SIP-REGISTER-FLAPPING"}, set()
 
 
 # ---------------------------------------------------------------- forking and SBCs
 def forked_invite() -> tuple:
-    """A proxy forks one INVITE to two phones; one answers, the other's 486 is ACKed."""
+    """A proxy forks one INVITE to two phones; one answers, the other's 486 is ACKed.
+
+    Captured between the proxy and the phones, so the caller's own INVITE is not in the
+    trace: the two forks are the only copies, the busy phone's first."""
     b = Builder()
     cid = "rv-fork@example.net"
     up_via = f"Via: SIP/2.0/UDP {CALLER}:5060;branch=z9hG4bK-up;rport\n"
-    b.sip(0.0, CALLER, PROXY, invite(cid, body=_pcmu(CALLER, A_MEDIA), branch="z9hG4bK-up"))
-    for i, dst in enumerate((CALLEE, "198.51.100.30")):
+    for i, dst in ((1, "198.51.100.30"), (0, CALLEE)):
         br = f"z9hG4bK-fork{i}"
         b.sip(0.01, PROXY, dst,
               invite(cid, body=_pcmu(CALLER, A_MEDIA), branch=br, via_host=PROXY, extra=up_via,
@@ -205,12 +188,8 @@ def forked_invite() -> tuple:
     b.sip(1.0, CALLEE, PROXY,
           response(200, "OK", cid, ttag="f0", branch="z9hG4bK-fork0", via_host=PROXY,
                    body=_pcmu(CALLEE, B_MEDIA), contact=f"<sip:bob@{CALLEE}>", extra=up_via))
-    b.sip(1.01, PROXY, CALLER,
-          response(200, "OK", cid, ttag="f0", branch="z9hG4bK-up", body=_pcmu(CALLEE, B_MEDIA),
-                   contact=f"<sip:bob@{CALLEE}>"))
-    b.sip(
-        1.05, CALLER, CALLEE, request("ACK", cid, cseq=1, ttag="f0", branch="z9hG4bK-ack-f0")
-    )
+    b.sip(1.05, CALLER, CALLEE,
+          request("ACK", cid, cseq=1, ttag="f0", branch="z9hG4bK-ack-f0"))
     b.rtp(1.1, CALLER, CALLEE, A_MEDIA, B_MEDIA, ssrc=0xA1, count=50)
     b.rtp(1.1, CALLEE, CALLER, B_MEDIA, A_MEDIA, ssrc=0xB2, count=50)
     return (b.write(_out("forked")), {"SIP-CSEQ-NOT-INCREMENTED", "SIP-ACK-MISMATCH"}, set())
@@ -223,25 +202,13 @@ def sbc_same_callid() -> tuple:
     leg_a = _pcmu(CALLER, A_MEDIA)
     leg_b = _pcmu(SBC, 30000, session_id=77)
     b.sip(0.0, CALLER, SBC, invite(cid, body=leg_a))
-    b.sip(
-        0.01,
-        SBC,
-        CALLEE,
-        invite(
-            cid, body=leg_b, branch="z9hG4bK-sbc-b", via_host=SBC, contact=f"<sip:sbc@{SBC}>"
-        ),
-    )
+    b.sip(0.01, SBC, CALLEE, invite(cid, body=leg_b, branch="z9hG4bK-sbc-b", via_host=SBC,
+                                    contact=f"<sip:sbc@{SBC}>"))
     b.sip(1.0, CALLEE, SBC,
           response(200, "OK", cid, body=_pcmu(CALLEE, B_MEDIA), branch="z9hG4bK-sbc-b",
                    via_host=SBC, contact=f"<sip:bob@{CALLEE}>"))
-    b.sip(
-        1.01,
-        SBC,
-        CALLER,
-        response(
-            200, "OK", cid, body=_pcmu(SBC, 30002, session_id=78), contact=f"<sip:sbc@{SBC}>"
-        ),
-    )
+    b.sip(1.01, SBC, CALLER, response(200, "OK", cid, body=_pcmu(SBC, 30002, session_id=78),
+                                      contact=f"<sip:sbc@{SBC}>"))
     b.sip(1.05, CALLER, SBC, request("ACK", cid, cseq=1, branch="z9hG4bK-ack-a"))
     b.sip(1.06, SBC, CALLEE, request("ACK", cid, cseq=1, branch="z9hG4bK-ack-b", via_host=SBC))
     for s, sp, d, dp, ssrc in ((CALLER, A_MEDIA, SBC, 30002, 1),
@@ -261,22 +228,9 @@ def sbc_nat_latching() -> tuple:
     cid = "rv-latch@example.net"
     b.sip(0.0, NAT, SBC, invite(cid, body=_pcmu(PHONE, 4000), caller=PHONE, callee=SBC,
                                 contact=f"<sip:alice@{PHONE}>", via_host=PHONE), sport=5060)
-    b.sip(
-        0.5,
-        SBC,
-        NAT,
-        response(
-            200,
-            "OK",
-            cid,
-            body=_pcmu(SBC, 30000, session_id=9),
-            caller=PHONE,
-            callee=SBC,
-            via_host=PHONE,
-            contact=f"<sip:sbc@{SBC}>",
-        ).replace(";rport", f";rport=5060;received={NAT}"),
-        dport=5060,
-    )
+    ok = response(200, "OK", cid, body=_pcmu(SBC, 30000, session_id=9), caller=PHONE,
+                  callee=SBC, via_host=PHONE, contact=f"<sip:sbc@{SBC}>")
+    b.sip(0.5, SBC, NAT, ok.replace(";rport", f";rport=5060;received={NAT}"), dport=5060)
     b.sip(0.55, NAT, SBC,
           request("ACK", cid, cseq=1, branch="z9hG4bK-ack-1", caller=PHONE, callee=SBC,
                   via_host=PHONE))
@@ -307,13 +261,9 @@ def held_call_one_way() -> tuple:
     cid = "rv-hold@example.net"
     _call(b, cid, _pcmu(CALLER, A_MEDIA), _pcmu(CALLEE, B_MEDIA), bye=False, pt=None)
     br = "z9hG4bK-hold"
-    b.sip(
-        1.5,
-        CALLER,
-        CALLEE,
-        invite(cid, cseq=3, to_tag="bbb", branch=br,
-               body=_pcmu(CALLER, A_MEDIA, version=1, direction="sendonly")),
-    )
+    b.sip(1.5, CALLER, CALLEE,
+          invite(cid, cseq=3, to_tag="bbb", branch=br,
+                 body=_pcmu(CALLER, A_MEDIA, version=1, direction="sendonly")))
     b.sip(1.55, CALLEE, CALLER,
           response(200, "OK", cid, cseq=3, branch=br, contact=f"<sip:bob@{CALLEE}>",
                    body=_pcmu(CALLEE, B_MEDIA, version=1, direction="recvonly")))
@@ -327,17 +277,12 @@ def sbc_rewrites_c_line() -> tuple:
     b = Builder()
     cid = "rv-sbcsdp@example.net"
     a = _pcmu(CALLER, A_MEDIA, session_id=4242)
-    bb = a.replace(f"c=IN IP4 {CALLER}", f"c=IN IP4 {SBC}").replace(
-        f"m=audio {A_MEDIA}", "m=audio 30000"
-    )
+    bb = a.replace(f"c=IN IP4 {CALLER}", f"c=IN IP4 {SBC}").replace(f"m=audio {A_MEDIA}",
+                                                                    "m=audio 30000")
     b.sip(0.0, CALLER, SBC, invite(cid, body=a))
-    b.sip(
-        0.01,
-        SBC,
-        CALLEE,
-        invite(cid, body=bb, branch="z9hG4bK-sbc2", via_host=SBC,
-               extra=f"Via: SIP/2.0/UDP {CALLER}:5060;branch=z9hG4bK-inv-1;rport\n"),
-    )
+    b.sip(0.01, SBC, CALLEE,
+          invite(cid, body=bb, branch="z9hG4bK-sbc2", via_host=SBC,
+                 extra=f"Via: SIP/2.0/UDP {CALLER}:5060;branch=z9hG4bK-inv-1;rport\n"))
     b.sip(1.0, CALLEE, SBC,
           response(200, "OK", cid, body=_pcmu(CALLEE, B_MEDIA), branch="z9hG4bK-sbc2",
                    via_host=SBC, contact=f"<sip:bob@{CALLEE}>",
@@ -378,18 +323,14 @@ def rtp_with_dtmf() -> tuple:
 
 def opus_jitter() -> tuple:
     """Perfectly paced opus (48 kHz clock) from a browser: no jitter at all."""
-    path = _webrtc_call(
-        _out("opus-pacing"), "rv-opus@example.net", offer_sdp(), answer_sdp(), tcp=True
-    )
+    path = _webrtc_call(_out("opus-pacing"), "rv-opus@example.net", offer_sdp(), answer_sdp(),
+                        tcp=True)
     # _webrtc_call's RTP is 8 kHz PCMU-sized; rebuild it at the opus clock.
     b = Builder()
     from scapy.all import rdpcap
 
-    b.packets = [
-        p
-        for p in rdpcap(str(path))
-        if not (p.haslayer("UDP") and p["UDP"].dport in (40000, 40002))
-    ]
+    b.packets = [p for p in rdpcap(str(path))
+                 if not (p.haslayer("UDP") and p["UDP"].dport in (40000, 40002))]
     b.rtp(1.1, CALLER, CALLEE, 40000, 40002, ssrc=0xA1, count=250, pt=111, clock=48000)
     b.rtp(1.1, CALLEE, CALLER, 40002, 40000, ssrc=0xB2, count=250, pt=111, clock=48000)
     return b.write(path), {"RTP-JITTER-HIGH"}, set()
@@ -399,18 +340,10 @@ def different_pt_numbers() -> tuple:
     """telephone-event is 101 in the offer and 96 in the answer: each side sends the
     number the *other* side gave (RFC 3264 section 6.1)."""
     b = Builder()
-    offer = body(
-        CALLER,
-        A_MEDIA,
-        f"m=audio {A_MEDIA} RTP/AVP 0 101\na=rtpmap:0 PCMU/8000\n"
-        "a=rtpmap:101 telephone-event/8000\na=sendrecv\n",
-    )
-    answer = body(
-        CALLEE,
-        B_MEDIA,
-        f"m=audio {B_MEDIA} RTP/AVP 0 96\na=rtpmap:0 PCMU/8000\n"
-        "a=rtpmap:96 telephone-event/8000\na=sendrecv\n",
-    )
+    offer = body(CALLER, A_MEDIA, f"m=audio {A_MEDIA} RTP/AVP 0 101\na=rtpmap:0 PCMU/8000\n"
+                                  "a=rtpmap:101 telephone-event/8000\na=sendrecv\n")
+    answer = body(CALLEE, B_MEDIA, f"m=audio {B_MEDIA} RTP/AVP 0 96\na=rtpmap:0 PCMU/8000\n"
+                                   "a=rtpmap:96 telephone-event/8000\na=sendrecv\n")
     _call(b, "rv-pts@example.net", offer, answer, pt=None)
     b.rtp(1.1, CALLER, CALLEE, A_MEDIA, B_MEDIA, ssrc=0xA1, count=100, dtmf=(40, 10, 96))
     b.rtp(1.1, CALLEE, CALLER, B_MEDIA, A_MEDIA, ssrc=0xB2, count=100, dtmf=(40, 10, 101))
@@ -448,9 +381,8 @@ def two_calls_same_ports() -> tuple:
 
 def bundled_audio_video() -> tuple:
     """Audio and video bundled on one 5-tuple: two SSRCs at once is multiplexing."""
-    path = _webrtc_call(
-        _out("bundle-ssrc"), "rv-bundle@example.net", offer_sdp(), answer_sdp(), tcp=True
-    )
+    path = _webrtc_call(_out("bundle-ssrc"), "rv-bundle@example.net", offer_sdp(),
+                        answer_sdp(), tcp=True)
     b = Builder()
     from scapy.all import rdpcap
 
@@ -483,17 +415,10 @@ def _reinvite_here(
 ) -> None:
     br = f"z9hG4bK-rv-{cseq}"
     b.sip(t, CALLER, CALLEE, invite(cid, cseq=cseq, to_tag="bbb", branch=br, body=offer))
-    b.sip(
-        t + 0.05,
-        CALLEE,
-        CALLER,
-        response(
-            200, "OK", cid, cseq=cseq, branch=br, body=answer, contact=f"<sip:bob@{CALLEE}>"
-        ),
-    )
-    b.sip(
-        t + 0.1, CALLER, CALLEE, request("ACK", cid, cseq=cseq, branch=f"z9hG4bK-rva-{cseq}")
-    )
+    b.sip(t + 0.05, CALLEE, CALLER, response(200, "OK", cid, cseq=cseq, branch=br, body=answer,
+                                             contact=f"<sip:bob@{CALLEE}>"))
+    b.sip(t + 0.1, CALLER, CALLEE,
+          request("ACK", cid, cseq=cseq, branch=f"z9hG4bK-rva-{cseq}"))
 
 
 def offerless_with_prack() -> tuple:
@@ -521,90 +446,63 @@ def offerless_with_prack() -> tuple:
 def amr_declarative_params() -> tuple:
     """AMR answered with its own mode-change-capability and max-red: both declarative."""
     b = Builder()
-    offer = body(
-        CALLER,
-        A_MEDIA,
-        f"m=audio {A_MEDIA} RTP/AVP 97\na=rtpmap:97 AMR/8000\n"
-        "a=fmtp:97 octet-align=1;mode-change-capability=2;max-red=0\na=sendrecv\n",
-    )
-    answer = body(
-        CALLEE,
-        B_MEDIA,
-        f"m=audio {B_MEDIA} RTP/AVP 97\na=rtpmap:97 AMR/8000\n"
-        "a=fmtp:97 octet-align=1;mode-change-capability=1;max-red=220\na=sendrecv\n",
-    )
+    offer = body(CALLER, A_MEDIA,
+                 f"m=audio {A_MEDIA} RTP/AVP 97\na=rtpmap:97 AMR/8000\n"
+                 "a=fmtp:97 octet-align=1;mode-change-capability=2;max-red=0\na=sendrecv\n")
+    answer = body(CALLEE, B_MEDIA,
+                  f"m=audio {B_MEDIA} RTP/AVP 97\na=rtpmap:97 AMR/8000\n"
+                  "a=fmtp:97 octet-align=1;mode-change-capability=1;max-red=220\na=sendrecv\n")
     _call(b, "rv-amr@example.net", offer, answer, pt=97)
     return b.write(_out("amr-declarative")), {"SDP-AMR-PARAMS-CHANGED"}, set()
 
 
 def crypto_offer_with_keymgt() -> tuple:
-    """An offer carrying both SDES and MIKEY (a=keymgt) as alternatives; the answer picks one."""
+    """An offer with both SDES and MIKEY (a=keymgt) as alternatives; the answer picks one."""
     b = Builder()
     key = "inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz"
-    offer = body(
-        CALLER,
-        A_MEDIA,
-        f"m=audio {A_MEDIA} RTP/SAVP 0\na=rtpmap:0 PCMU/8000\n"
-        f"a=crypto:1 AES_CM_128_HMAC_SHA1_80 {key}\na=keymgt:mikey AQAFgM0\na=sendrecv\n",
-    )
-    answer = body(
-        CALLEE,
-        B_MEDIA,
-        f"m=audio {B_MEDIA} RTP/SAVP 0\na=rtpmap:0 PCMU/8000\n"
-        f"a=crypto:1 AES_CM_128_HMAC_SHA1_80 {key}\na=sendrecv\n",
-    )
+    offer = body(CALLER, A_MEDIA,
+                 f"m=audio {A_MEDIA} RTP/SAVP 0\na=rtpmap:0 PCMU/8000\n"
+                 f"a=crypto:1 AES_CM_128_HMAC_SHA1_80 {key}\na=keymgt:mikey AQAFgM0\n"
+                 "a=sendrecv\n")
+    answer = body(CALLEE, B_MEDIA, f"m=audio {B_MEDIA} RTP/SAVP 0\na=rtpmap:0 PCMU/8000\n"
+                                   f"a=crypto:1 AES_CM_128_HMAC_SHA1_80 {key}\na=sendrecv\n")
     _call(b, "rv-keymgt@example.net", offer, answer)
     return b.write(_out("crypto-keymgt")), {"SDP-CRYPTO-INVALID"}, set()
 
 
 def g7221_32k() -> tuple:
-    """G.722.1C at 32000 Hz is valid (RFC 5577); the registry's 16000 is only the usual rate."""
+    """G.722.1C at 32000 Hz is valid (RFC 5577); the registry's 16000 is just the usual one."""
     b = Builder()
-    offer = body(
-        CALLER,
-        A_MEDIA,
-        f"m=audio {A_MEDIA} RTP/AVP 115 0\na=rtpmap:115 G7221/32000\n"
-        "a=fmtp:115 bitrate=48000\na=rtpmap:0 PCMU/8000\na=sendrecv\n",
-    )
+    offer = body(CALLER, A_MEDIA,
+                 f"m=audio {A_MEDIA} RTP/AVP 115 0\na=rtpmap:115 G7221/32000\n"
+                 "a=fmtp:115 bitrate=48000\na=rtpmap:0 PCMU/8000\na=sendrecv\n")
     _call(b, "rv-g7221@example.net", offer, _pcmu(CALLEE, B_MEDIA))
     return b.write(_out("g7221-32k")), {"SDP-CODEC-UNREGISTERED"}, set()
 
 
 def precondition_in_prack() -> tuple:
-    """Preconditions: the offer has Require: precondition; the PRACK answer repeats des."""
+    """Preconditions with an offerless INVITE: the reliable 183 carries the offer, under
+    Require: precondition, and the PRACK carries the answer with its own mandatory des.
+    Only the offer is bound to carry Require: precondition."""
     b = Builder()
     cid = "rv-precond@example.net"
     pre = "a=curr:qos local none\na=curr:qos remote none\na=des:qos mandatory local sendrecv\n"
-    b.sip(0.0, CALLER, CALLEE, invite(cid, extra="Supported: 100rel\nRequire: precondition\n",
-                                      body=_pcmu(CALLER, A_MEDIA, extra=pre)))
+    b.sip(0.0, CALLER, CALLEE, invite(cid, extra="Supported: 100rel, precondition\n"))
     b.sip(0.2, CALLEE, CALLER,
           response(183, "Session Progress", cid, body=_pcmu(CALLEE, B_MEDIA, extra=pre),
-                   contact=f"<sip:bob@{CALLEE}>", extra="Require: 100rel\nRSeq: 1\n"))
+                   contact=f"<sip:bob@{CALLEE}>",
+                   extra="Require: 100rel, precondition\nRSeq: 1\n"))
     b.sip(0.25, CALLER, CALLEE,
-          request("PRACK", cid, cseq=2, branch="z9hG4bK-prack", extra="RAck: 1 1 INVITE\n"))
+          request("PRACK", cid, cseq=2, branch="z9hG4bK-prack", extra="RAck: 1 1 INVITE\n",
+                  body=_pcmu(CALLER, A_MEDIA, extra=pre)))
     b.sip(0.3, CALLEE, CALLER,
           response(200, "OK", cid, cseq=2, method="PRACK", branch="z9hG4bK-prack"))
-    b.sip(
-        0.4,
-        CALLER,
-        CALLEE,
-        request(
-            "UPDATE",
-            cid,
-            cseq=3,
-            branch="z9hG4bK-upd",
-            contact=f"<sip:alice@{CALLER}>",
-            body=_pcmu(
-                CALLER,
-                A_MEDIA,
-                version=1,
-                extra=pre.replace(
-                    "local none\na=curr:qos remote", "local sendrecv\na=curr:qos remote"
-                ),
-            ),
-            extra="Require: precondition\n",
-        ),
-    )
+    b.sip(0.4, CALLER, CALLEE,
+          request("UPDATE", cid, cseq=3, branch="z9hG4bK-upd", contact=f"<sip:alice@{CALLER}>",
+                  body=_pcmu(CALLER, A_MEDIA, version=1,
+                             extra=pre.replace("local none\na=curr:qos remote",
+                                               "local sendrecv\na=curr:qos remote")),
+                  extra="Require: precondition\n"))
     b.sip(0.45, CALLEE, CALLER,
           response(200, "OK", cid, cseq=3, method="UPDATE", branch="z9hG4bK-upd",
                    contact=f"<sip:bob@{CALLEE}>",
@@ -660,13 +558,9 @@ def update_without_sdp_during_reinvite() -> tuple:
           response(500, "Server Internal Error", cid, cseq=10, method="UPDATE", ftag="bbb",
                    ttag="aaa", caller=CALLEE, callee=CALLER, branch="z9hG4bK-up",
                    via_host=CALLEE))
-    b.sip(
-        2.5,
-        CALLEE,
-        CALLER,
-        response(200, "OK", cid, cseq=3, branch="z9hG4bK-ri",
-                 body=_pcmu(CALLEE, B_MEDIA, version=1), contact=f"<sip:bob@{CALLEE}>"),
-    )
+    b.sip(2.5, CALLEE, CALLER,
+          response(200, "OK", cid, cseq=3, branch="z9hG4bK-ri",
+                   body=_pcmu(CALLEE, B_MEDIA, version=1), contact=f"<sip:bob@{CALLEE}>"))
     b.sip(2.55, CALLER, CALLEE, request("ACK", cid, cseq=3, branch="z9hG4bK-ria"))
     return b.write(_out("update-500")), {"SIP-OVERLAP-500-NO-RETRY-AFTER"}, set()
 
@@ -698,19 +592,10 @@ def refer_no_subscription() -> tuple:
     b = Builder()
     cid = "rv-refersub@example.net"
     _call(b, cid, _pcmu(CALLER, A_MEDIA), _pcmu(CALLEE, B_MEDIA), bye=False)
-    b.sip(
-        2.0,
-        CALLER,
-        CALLEE,
-        request(
-            "REFER",
-            cid,
-            cseq=3,
-            branch="z9hG4bK-ref",
-            contact=f"<sip:alice@{CALLER}>",
-            extra=f"Refer-To: <sip:carol@{CALLEE}>\nRefer-Sub: false\nSupported: norefersub\n",
-        ),
-    )
+    b.sip(2.0, CALLER, CALLEE,
+          request("REFER", cid, cseq=3, branch="z9hG4bK-ref", contact=f"<sip:alice@{CALLER}>",
+                  extra=f"Refer-To: <sip:carol@{CALLEE}>\nRefer-Sub: false\n"
+                        "Supported: norefersub\n"))
     b.sip(2.05, CALLEE, CALLER,
           response(200, "OK", cid, cseq=3, method="REFER", branch="z9hG4bK-ref",
                    contact=f"<sip:bob@{CALLEE}>", extra="Refer-Sub: false\n"))
@@ -734,14 +619,8 @@ def reinvite_overlap_confirmed() -> tuple:
     b.sip(2.5, CALLEE, CALLER,
           response(200, "OK", cid, cseq=3, branch="z9hG4bK-r1", body=_pcmu(CALLEE, B_MEDIA),
                    contact=f"<sip:bob@{CALLEE}>"))
-    b.sip(
-        2.55,
-        CALLER,
-        CALLEE,
-        request(
-            "ACK", cid, cseq=3, branch="z9hG4bK-r1a", body=_pcmu(CALLER, A_MEDIA, version=1)
-        ),
-    )
+    b.sip(2.55, CALLER, CALLEE, request("ACK", cid, cseq=3, branch="z9hG4bK-r1a",
+                                        body=_pcmu(CALLER, A_MEDIA, version=1)))
     return b.write(_out("reinvite-overlap")), {"SIP-REINVITE-IN-EARLY-DIALOG"}, set()
 
 
@@ -753,13 +632,10 @@ def forked_reliable_provisionals() -> tuple:
     b.sip(0.0, CALLER, PROXY,
           invite(cid, body=_pcmu(CALLER, A_MEDIA), extra="Supported: 100rel\n"))
     for tag, rseq, t in (("f0", 1, 0.2), ("f1", 734, 0.3)):
-        b.sip(
-            t,
-            PROXY,
-            CALLER,
-            response(183, "Session Progress", cid, ttag=tag, body=_pcmu(CALLEE, B_MEDIA),
-                     contact=f"<sip:bob@{CALLEE}>", extra=f"Require: 100rel\nRSeq: {rseq}\n"),
-        )
+        b.sip(t, PROXY, CALLER,
+              response(183, "Session Progress", cid, ttag=tag, body=_pcmu(CALLEE, B_MEDIA),
+                       contact=f"<sip:bob@{CALLEE}>",
+                       extra=f"Require: 100rel\nRSeq: {rseq}\n"))
         b.sip(t + 0.05, CALLER, PROXY,
               request("PRACK", cid, cseq=2 + rseq % 2, ttag=tag, branch=f"z9hG4bK-pr-{tag}",
                       extra=f"RAck: {rseq} 1 INVITE\n"))
@@ -788,29 +664,12 @@ def tcp_without_rport() -> tuple:
     b = Builder()
     b.sip = b.sip_tcp  # type: ignore[method-assign]
     cid = "rv-tcp@example.net"
-    b.sip(
-        0.0,
-        NAT,
-        SBC,
-        request(
-            "OPTIONS", cid, cseq=1, ttag="", branch="z9hG4bK-o", caller=PHONE, callee=SBC
-        ).replace(";rport", ""),
-    )
-    b.sip(
-        0.05,
-        SBC,
-        NAT,
-        response(
-            200,
-            "OK",
-            cid,
-            method="OPTIONS",
-            ttag="s",
-            caller=PHONE,
-            callee=SBC,
-            branch="z9hG4bK-o",
-        ).replace(";rport", f";received={NAT}"),
-    )
+    opts = request("OPTIONS", cid, cseq=1, ttag="", branch="z9hG4bK-o", caller=PHONE,
+                   callee=SBC)
+    b.sip(0.0, NAT, SBC, opts.replace(";rport", ""))
+    ok = response(200, "OK", cid, method="OPTIONS", ttag="s", caller=PHONE, callee=SBC,
+                  branch="z9hG4bK-o")
+    b.sip(0.05, SBC, NAT, ok.replace(";rport", f";received={NAT}"))
     return b.write(_out("tcp-no-rport")), {"SIP-NO-RPORT"}, set()
 
 
@@ -818,22 +677,11 @@ def options_ping_mf0() -> tuple:
     """An SBC's OPTIONS ping with Max-Forwards: 0 (RFC 3261 section 11)."""
     b = Builder()
     cid = "rv-ping@example.net"
-    b.sip(
-        0.0,
-        SBC,
-        CALLEE,
-        request(
-            "OPTIONS", cid, cseq=1, ttag="", branch="z9hG4bK-ping", caller=SBC, max_forwards=0
-        ),
-    )
-    b.sip(
-        0.05,
-        CALLEE,
-        SBC,
-        response(
-            200, "OK", cid, method="OPTIONS", ttag="s", caller=SBC, branch="z9hG4bK-ping"
-        ),
-    )
+    b.sip(0.0, SBC, CALLEE,
+          request("OPTIONS", cid, cseq=1, ttag="", branch="z9hG4bK-ping", caller=SBC,
+                  max_forwards=0))
+    b.sip(0.05, CALLEE, SBC, response(200, "OK", cid, method="OPTIONS", ttag="s", caller=SBC,
+                                      branch="z9hG4bK-ping"))
     return b.write(_out("options-mf0")), {"SIP-MAX-FORWARDS-LOW"}, set()
 
 
@@ -852,23 +700,15 @@ def spiral() -> tuple:
     v1 = f"Via: SIP/2.0/UDP {CALLER}:5060;branch=z9hG4bK-inv-1;rport\n"
     b.sip(0.0, CALLER, PROXY,
           invite(cid, body=_pcmu(CALLER, A_MEDIA), ruri="sip:bob@example.net"))
-    b.sip(
-        0.01,
-        PROXY,
-        PROXY,
-        invite(cid, body=_pcmu(CALLER, A_MEDIA), branch="z9hG4bK-p1", via_host=PROXY, extra=v1,
-               ruri="sip:bob@pbx.example.net", max_forwards=69),
-        dport=5070,
-    )
+    b.sip(0.01, PROXY, PROXY,
+          invite(cid, body=_pcmu(CALLER, A_MEDIA), branch="z9hG4bK-p1", via_host=PROXY,
+                 extra=v1, ruri="sip:bob@pbx.example.net", max_forwards=69),
+          dport=5070)
     v2 = f"Via: SIP/2.0/UDP {PROXY}:5060;branch=z9hG4bK-p1\n" + v1
-    b.sip(
-        0.02,
-        PROXY,
-        CALLEE,
-        invite(cid, body=_pcmu(CALLER, A_MEDIA), branch="z9hG4bK-p2", via_host=PROXY, extra=v2,
-               ruri=f"sip:bob@{CALLEE}", max_forwards=68),
-        sport=5070,
-    )
+    b.sip(0.02, PROXY, CALLEE,
+          invite(cid, body=_pcmu(CALLER, A_MEDIA), branch="z9hG4bK-p2", via_host=PROXY,
+                 extra=v2, ruri=f"sip:bob@{CALLEE}", max_forwards=68),
+          sport=5070)
     return b.write(_out("spiral")), {"SIP-VIA-LOOP"}, set()
 
 
@@ -888,7 +728,8 @@ def via_mismatch_unanswered() -> tuple:
 
 
 def register_nat_short_capture() -> tuple:
-    """A NATed REGISTER granted 3600 s, in a capture that ends 30 s later."""
+    """A NATed REGISTER granted 3600 s, in a capture that ends 30 s later: too short to
+    show whether the client kept its NAT mapping open."""
     b = Builder()
     cid = "rv-natreg@example.net"
     b.sip(0.0, NAT, SBC,
@@ -898,27 +739,23 @@ def register_nat_short_capture() -> tuple:
     b.sip(0.05, SBC, NAT,
           response(200, "OK", cid, method="REGISTER", ttag="s", caller=PHONE, callee=SBC,
                    branch="z9hG4bK-nr", contact=f"<sip:alice@{PHONE}>;expires=3600"))
-    b.sip(30.0, NAT, SBC,
+    # Other traffic keeps the capture running; nothing more from the client.
+    b.sip(30.0, SBC, CALLEE,
           request("OPTIONS", "rv-natreg-2@example.net", cseq=1, ttag="", branch="z9hG4bK-nr2",
-                  caller=PHONE, callee=SBC))
-    b.sip(30.05, SBC, NAT,
+                  caller=SBC))
+    b.sip(30.05, CALLEE, SBC,
           response(200, "OK", "rv-natreg-2@example.net", method="OPTIONS", ttag="s",
-                   caller=PHONE, callee=SBC, branch="z9hG4bK-nr2"))
+                   caller=SBC, branch="z9hG4bK-nr2"))
     return b.write(_out("natreg-short")), {"SIP-REGISTER-EXPIRY-EXCEEDS-NAT"}, set()
 
 
 def bundled_setup_in_tagged_only() -> tuple:
-    """BUNDLE offer with a=setup only in the tagged m= section (RFC 9143), answer repeats it."""
+    """BUNDLE offer with a=setup only in the tagged m= section (RFC 9143); the answer too."""
     offer = offer_sdp()
     first = offer.index("a=setup:actpass\n") + len("a=setup:actpass\n")
     offer = offer[:first] + offer[first:].replace("a=setup:actpass\n", "")
-    return (
-        _webrtc_call(
-            _out("bundle-setup"), "rv-setup@example.net", offer, answer_sdp(), tcp=True
-        ),
-        {"SDP-DTLS-SETUP-INVALID"},
-        set(),
-    )
+    return (_webrtc_call(_out("bundle-setup"), "rv-setup@example.net", offer, answer_sdp(),
+                         tcp=True), {"SDP-DTLS-SETUP-INVALID"}, set())
 
 
 def relayed_488() -> tuple:

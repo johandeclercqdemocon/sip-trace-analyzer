@@ -243,16 +243,13 @@ def amr_params_changed(ctx: Context) -> Iterable[Finding]:
                         changed.append(f"channels {_channels(om, pt)} -> {_channels(am, pt)}")
                     if "mode-set" in o and a.get("mode-set") not in (None, o["mode-set"]):
                         changed.append(f"mode-set {o['mode-set']} -> {a['mode-set']}")
-                    if (
-                        a.get("mode-change-period") == "2"
-                        and o.get("mode-change-period") != "2"
-                        and o.get("mode-change-capability") != "2"
-                    ):
-                        changed.append(
-                            "mode-change-period=2 required by the answer although the "
-                            "offer supports neither mode-change-capability=2 nor "
-                            "mode-change-period=2 (the payload type must be rejected)"
-                        )
+                    if (a.get("mode-change-period") == "2"
+                            and o.get("mode-change-period") != "2"
+                            and o.get("mode-change-capability") != "2"):
+                        changed.append("mode-change-period=2 required by the answer although "
+                                       "the offer supports neither mode-change-capability=2 "
+                                       "nor mode-change-period=2 (the payload type must be "
+                                       "rejected)")
                     if changed:
                         problems.append((f"{_label(am, i)} {codec[0]} payload type {pt}: "
                                          + ", ".join(changed), [ex.offer, ex.answer]))
@@ -269,30 +266,18 @@ def crypto_invalid(ctx: Context) -> Iterable[Finding]:
             for i, md in enumerate(sdp.media):
                 tags = [c.split()[0] for c in md.crypto if c.split()]
                 if dup := sorted({t for t in tags if tags.count(t) > 1}):
-                    problems.append(
-                        (
-                            f"{m.summary()} {_label(md, i)} repeats crypto tag "
-                            f"{', '.join(dup)}",
-                            [m],
-                        )
-                    )
+                    problems.append((f"{m.summary()} {_label(md, i)} repeats crypto tag "
+                                     f"{', '.join(dup)}", [m]))
         for ex in _exchanges(call):
             keyfield = bool(re.search(r"(?m)^k=", ex.answer_sdp.raw))
-            for i, (om, am) in enumerate(
-                zip(ex.offer_sdp.media, ex.answer_sdp.media, strict=False)
-            ):
+            for i, (om, am) in enumerate(zip(ex.offer_sdp.media, ex.answer_sdp.media, strict=False)):
                 # An offer may carry SDES next to k= or a=keymgt as alternatives; the
                 # answer has to pick one (RFC 4568 section 7.5).
-                if am.crypto and (
-                    keyfield or am.has_attr("keymgt") or ex.answer_sdp.session_attrs("keymgt")
-                ):
-                    problems.append(
-                        (
-                            f"{_label(am, i)}: the answer carries a=crypto together "
-                            "with k= or a=keymgt; it must choose one",
-                            [ex.offer, ex.answer],
-                        )
-                    )
+                if am.crypto and (keyfield or am.has_attr("keymgt")
+                                  or ex.answer_sdp.session_attrs("keymgt")):
+                    problems.append((f"{_label(am, i)}: the answer carries a=crypto together "
+                                     "with k= or a=keymgt; it must choose one",
+                                     [ex.offer, ex.answer]))
                 if am.is_disabled or not om.crypto:
                     continue
                 offered = {c.split()[0]: c.split()[1] for c in om.crypto if len(c.split()) > 1}
@@ -319,15 +304,9 @@ def crypto_invalid(ctx: Context) -> Iterable[Finding]:
 # L16 at any rate. Only these are held to one rate.
 FIXED_RATES = {
     # RFC 3551 section 6, Table 4 (G.722's 8000 is the RFC's own historical quirk).
-    "audio/pcmu": 8000,
-    "audio/pcma": 8000,
-    "audio/g722": 8000,
-    "audio/g729": 8000,
-    "audio/g723": 8000,
-    "audio/gsm": 8000,
-    "audio/g728": 8000,
-    "audio/amr": 8000,
-    "audio/amr-wb": 16000,  # RFC 4867 sections 8.1 and 8.2
+    "audio/pcmu": 8000, "audio/pcma": 8000, "audio/g722": 8000, "audio/g729": 8000,
+    "audio/g723": 8000, "audio/gsm": 8000, "audio/g728": 8000,
+    "audio/amr": 8000, "audio/amr-wb": 16000,  # RFC 4867 sections 8.1 and 8.2
     "audio/ilbc": 8000,  # RFC 3952
     "audio/evs": 16000,  # 3GPP TS 26.445, Annex A
 }
@@ -363,12 +342,8 @@ def codec_unregistered(ctx: Context) -> Iterable[Finding]:
                                          "media type", [m]))
                         continue
                     fixed = FIXED_RATES.get(f"{md.kind}/{name}".lower())
-                    if (
-                        md.kind == "video"
-                        and fixed is None
-                        and rate is not None
-                        and name.lower() not in ("rtx", "red", "ulpfec", "flexfec")
-                    ):
+                    if (md.kind == "video" and fixed is None and rate is not None
+                            and name.lower() not in ("rtx", "red", "ulpfec", "flexfec")):
                         fixed = 90000  # RFC 3551 section 5: video uses 90 kHz
                     if fixed is not None and rate is not None and fixed != rate:
                         problems.append((f"{md.kind}/{name} is registered at {fixed} Hz; "
@@ -529,9 +504,8 @@ def precondition_no_require(ctx: Context) -> Iterable[Finding]:
         for m, sdp in _sdps(call):
             if not (m.is_request and m.method in ("INVITE", "UPDATE")):
                 continue  # the offerer is bound; answers are not
-            mandatory = any(
-                "mandatory" in v.lower().split() for md in sdp.media for v in md.attrs("des")
-            )
+            mandatory = any("mandatory" in v.lower().split() for md in sdp.media
+                            for v in md.attrs("des"))
             if mandatory and "precondition" not in _tokens(m, "require"):
                 problems.append((f"{m.method} offers a mandatory precondition (a=des ... mandatory) "
                                  "without Require: precondition", [m]))

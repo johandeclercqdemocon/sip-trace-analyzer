@@ -62,6 +62,31 @@ Count them yourself:
 SELECT category, count(*) FROM diagnostic_check GROUP BY 1 ORDER BY 2 DESC;
 ```
 
+## Normal behaviour no check reports
+
+Every check is written to stay quiet on how networks ordinarily behave. These rules
+apply to all of them, so the entries below do not repeat them:
+
+- **Retransmissions.** A retransmitted request or response, and the same response seen
+  on two hops of a proxy, is one event. Checks that count challenges, rejections or
+  provisionals count transactions, not packets.
+- **SBCs and B2BUAs.** An SBC that keeps the Call-ID and both tags on its two legs puts
+  two copies of each request in one dialog. A CSeq is only reused when the same sender
+  sends it to the same next hop; offers pair with answers inside one transaction; a
+  dialog's state is judged from its own forming INVITE, not from another leg's.
+- **NAT traversal that works.** Latching (RFC 7362), responses sent back to the source
+  port, outbound (RFC 5626) and requests routed to the packet's source address show
+  that a private address did no harm, and nothing is reported for it.
+- **The edges of the capture.** A capture that starts after the INVITE, or ends before
+  a timer could expire (an ACK, a NOTIFY, a NAT mapping), is not evidence of a fault.
+- **RTP arithmetic.** Sequence numbers are extended past 16 bits and timestamps compared
+  modulo 2^32, the clock rate is inferred from the stream (8, 16, 48 or 90 kHz), and
+  jitter and timestamp steps are measured on the main payload type only, so RFC 4733
+  events do not count.
+
+These rules come from the logic review of 2026-12-08, which reread every check
+against its RFC; its record, and what it left open, is in [candidates.md](candidates.md).
+
 ## How the number grew
 
 The checks were added in steps, each one either a failure mode seen in real traces
@@ -76,6 +101,7 @@ or a rule the RFC corpus made checkable. From the git history:
 | 2026-12-08 | 97 | on the 303-RFC corpus: 10 IANA registry, 11 WebRTC, 4 STIR/SHAKEN, 1 Q.850 |
 | 2026-12-08 | 99 | mandatory header fields of every request and response, read from the RFCs' own header tables |
 | 2026-12-08 | 137 | the rule review's candidates, all three tiers: ACK/CANCEL matching, offer/answer state, AMR, SDES, simulcast, session timers, PUBLISH, INFO packages, IMS headers and more, plus codec names against the IANA registry |
+| 2026-12-08 | 137 | none added: the logic review of every check fixed 46 bugs, mostly SBC, NAT and retransmission cases reported as faults, and RTP sequence wrap and jitter clock |
 
 New checks come from reading the RFC rules a capture can show. How those rules are
 selected, every candidate check found in them, and what was decided about each is in
@@ -166,6 +192,11 @@ behind a check can be looked up next to the rules and the check itself.
    entry in `ingest/curated.py`, a scenario in `tests/`. Its candidate is then marked
    `implemented` and names the check.
 
+Checks are also reviewed after they exist. A logic review rereads the code of every
+check against its RFC and tries each suspected bug with a trace before changing
+anything; it is recorded as a review too, with what it left open as `fix` candidates,
+and a candidate whose check it corrected says so in its decision.
+
 ```bash
 ./kb.py mining                          # the funnel and the reviews
 ./kb.py candidates                      # every candidate and its status
@@ -213,7 +244,7 @@ def render_candidates() -> str:
         tally = collections.Counter(c["status"] for c in mine)
         out.append(f"\n## Review {r['held_on']}\n")
         out.append(f"Asked: *{_cell(r['requested'])}*\n")
-        out.append("| Rules | Step |\n|---:|---|")
+        out.append("| Count | Step |\n|---:|---|")
         out += [f"| {c['remaining']:,} | {c['step']} |" for c in r["counts"]]
         out.append(f"\n**Read.** {_cell(r['scope'])}\n")
         out.append(f"**Outcome.** {_cell(r['outcome'])}\n")
