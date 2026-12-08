@@ -5,7 +5,7 @@ WEB_PORT := $(or $(SIPTRACE_WEB_PORT),8080)
 PY := .venv/bin/python
 PIP := .venv/bin/pip
 
-.PHONY: help setup doctor samples corpus up down logs load test lint fmt clean reset ps shell-db
+.PHONY: help setup doctor samples docs corpus up down logs load test lint fmt clean reset ps shell-db
 
 help:  ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -41,6 +41,9 @@ samples: $(VENV)  ## Write example captures with known faults to tests/data/ (tr
 	@echo
 	@echo "Drag any of these onto http://localhost:$(WEB_PORT), or run:"
 	@echo "  ./.venv/bin/python analyze.py tests/data/missing_ack.pcap"
+
+docs: $(VENV)  ## Regenerate docs/checks.md from the catalog and the code
+	$(PY) scripts/gen-checks-doc.py
 
 corpus:  ## Refresh the bundled RFC corpus from rfc-editor.org (needs network)
 	./scripts/fetch-corpus.sh

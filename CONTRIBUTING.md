@@ -125,7 +125,9 @@ approval whose citations re-resolve at that moment.
    intervals, counts — not a restatement of the catalog title.
 3. **Add a fixture** in `tests/scenarios.py` that plants the fault, and register it
    in `ALL`. Run `make test` and fix any *other* fixture it now fires on.
-4. **Reload**: `make load`. This also copies the check's code into the knowledge base
+4. **Regenerate the checks page**: `make docs` (`test_checks_doc_is_current` fails
+   until you do).
+5. **Reload**: `make load`. This also copies the check's code into the knowledge base
    (`check_module`, and the function into its `diagnostic_check` row); `make up` does
    it by itself when the check code changed. The file stays the master: never edit the
    copy in the database. `test_database_copy_gives_identical_findings` runs every
