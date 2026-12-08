@@ -54,6 +54,21 @@ def _bundle_tags(sdp: Sdp) -> list[str] | None:
     return None
 
 
+def _bundled_attr(sdp: Sdp, md: Media, name: str) -> str | None:
+    """A TRANSPORT-category attribute of an m= section: its own, the session's, or -
+    for a bundled section - the one the BUNDLE group's sections share (RFC 9143
+    section 7.1.3 puts them in the tagged section only)."""
+    value = sdp.attr_for(md, name)
+    if value is not None:
+        return value
+    tags = _bundle_tags(sdp) or []
+    if _mid(md) in tags:
+        for other in sdp.media:
+            if _mid(other) in tags and other.attr(name) is not None:
+                return other.attr(name)
+    return None
+
+
 # ---------------------------------------------------------------- ICE
 @check("SDP-ICE-CREDENTIALS-MISSING")
 def ice_credentials_missing(ctx: Context) -> Iterable[Finding]:
@@ -100,8 +115,8 @@ def dtls_setup_invalid(ctx: Context) -> Iterable[Finding]:
             for i, (om, am) in enumerate(zip(ex.offer_sdp.media, ex.answer_sdp.media, strict=False)):
                 if am.is_disabled or not (_is_dtls(om) or _is_dtls(am)):
                     continue
-                offered = (ex.offer_sdp.attr_for(om, "setup") or "active").lower()
-                answered = (ex.answer_sdp.attr_for(am, "setup") or "passive").lower()
+                offered = (_bundled_attr(ex.offer_sdp, om, "setup") or "active").lower()
+                answered = (_bundled_attr(ex.answer_sdp, am, "setup") or "passive").lower()
                 if answered not in _VALID_ANSWER.get(offered, {answered}):
                     bad.setdefault((offered, answered), []).append(f"m={am.kind} (section {i + 1})")
             for (offered, answered), sections in bad.items():
@@ -122,8 +137,13 @@ def dtls_fingerprint_missing(ctx: Context) -> Iterable[Finding]:
     """RFC 8122 section 5: endpoints MUST provide a certificate fingerprint for TLS/DTLS media."""
     for call in ctx.calls:
         for msg, sdp, role in _bodies(call):
-            bare = [f"m={md.kind} {md.proto}" for md in sdp.media
-                    if not md.is_disabled and _is_dtls(md) and sdp.attr_for(md, "fingerprint") is None]
+            bare = [
+                f"m={md.kind} {md.proto}"
+                for md in sdp.media
+                if not md.is_disabled
+                and _is_dtls(md)
+                and _bundled_attr(sdp, md, "fingerprint") is None
+            ]
             if bare:
                 yield finding("SDP-DTLS-FINGERPRINT-MISSING", call,
                               f"the {role} ({_who(msg)}) uses DTLS but carries no a=fingerprint "

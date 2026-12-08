@@ -11,6 +11,7 @@ import re
 from collections.abc import Iterable
 
 from ..message import Message, parse_nameaddr
+from ..model import _sdp_of
 from .base import (
     TIMER_H,
     Context,
@@ -80,12 +81,37 @@ def ack_mismatch(ctx: Context) -> Iterable[Finding]:
             if t.method != "INVITE" or t.requests or not t.acks:
                 continue
             for ack in t.acks:
-                inv_t = next((i for i in invites if i.request.cseq_number == ack.cseq_number
-                              and i.request.from_.tag == ack.from_.tag), None)
+                # The INVITE whose final this ACK answers: same CSeq and From tag, and a
+                # final with the ACK's To tag. Without the To tag a 2xx ACK in a forked
+                # call would be matched to the fork that failed.
+                inv_t = next(
+                    (
+                        i
+                        for i in invites
+                        if i.request.cseq_number == ack.cseq_number
+                        and i.request.from_.tag == ack.from_.tag
+                        and any(r.to.tag == ack.to.tag for r in i.finals)
+                    ),
+                    None,
+                )
                 if inv_t is None:
                     continue
-                failed = next((r for r in inv_t.finals if (r.status or 0) >= 300), None)
-                ok = next((r for r in inv_t.finals if r.status and r.status < 300), None)
+                failed = next(
+                    (
+                        r
+                        for r in inv_t.finals
+                        if (r.status or 0) >= 300 and r.to.tag == ack.to.tag
+                    ),
+                    None,
+                )
+                ok = next(
+                    (
+                        r
+                        for r in inv_t.finals
+                        if r.status and r.status < 300 and r.to.tag == ack.to.tag
+                    ),
+                    None,
+                )
                 if failed is not None and ok is None:
                     problems.append((f"the ACK for {failed.status} {failed.reason} carries branch "
                                      f"{ack.branch or 'none'}, not the INVITE's "
@@ -158,6 +184,9 @@ def _sips_target(m: Message) -> bool:
     return bool(routes) and _uri(routes[0]).lower().startswith("sips:")
 
 
+_DIALOG_FORMING = ("INVITE", "SUBSCRIBE", "REFER", "NOTIFY")
+
+
 @check("SIP-SIPS-CONTACT-DOWNGRADE")
 def sips_contact_downgrade(ctx: Context) -> Iterable[Finding]:
     """RFC 3261 sections 8.1.1.8, 12.1.1, 12.1.2: SIPS in, SIPS Contact out."""
@@ -165,14 +194,23 @@ def sips_contact_downgrade(ctx: Context) -> Iterable[Finding]:
         problems: list[tuple[str, list[Message]]] = []
         for t in call.transactions:
             req = t.request
-            if req is None or not _sips_target(req):
+            # REGISTER's Contact is a binding, not a target for this request's dialog,
+            # and only dialog-forming responses carry the dialog's remote target.
+            if req is None or not _sips_target(req) or req.method == "REGISTER":
                 continue
             plain = [c.uri for c in req.contacts if not c.uri.lower().startswith("sips:")]
             if plain:
                 problems.append((f"{req.method} to {req.request_uri} carries Contact "
                                  f"{plain[0]}, not a SIPS URI", [req]))
             for r in t.responses:
-                if not (r.to.tag and r.status and r.status < 300 and r.status != 100):
+                if not (
+                    r.to.tag
+                    and r.status
+                    and r.status < 300
+                    and r.status != 100
+                    and req.method in _DIALOG_FORMING
+                    and not req.to.tag
+                ):
                     continue
                 plain = [c.uri for c in r.contacts if not c.uri.lower().startswith("sips:")]
                 if plain:
@@ -199,14 +237,24 @@ def register_malformed(ctx: Context) -> Iterable[Finding]:
             star = [c for c in contacts if c.strip() == "*"]
             expires = (req.get("expires") or "").strip()
             if star and (len(contacts) > 1 or expires != "0"):
-                why = ("with other Contact values" if len(contacts) > 1
-                       else f"with Expires {expires or 'absent'}")
-                problems.append((f"REGISTER uses Contact: * {why}; * is only allowed alone "
-                                 "with Expires: 0", [req]))
-            binds = list(req.contacts)
-            wants = binds and not star and (
-                expires not in ("0",) or any(c.params.get("expires", "") not in ("", "0")
-                                             for c in binds))
+                why = (
+                    "with other Contact values"
+                    if len(contacts) > 1
+                    else f"with Expires {expires or 'absent'}"
+                )
+                problems.append(
+                    (
+                        f"REGISTER uses Contact: * {why}; * is only allowed alone "
+                        "with Expires: 0",
+                        [req],
+                    )
+                )
+            # A contact's expiry is its own expires parameter, else the Expires header,
+            # else the registrar's default (non-zero): a binding is added unless 0.
+            wants = not star and any(
+                (c.params.get("expires") or expires or "1").strip() != "0"
+                for c in req.contacts
+            )
             for r in t.responses:
                 if r.all("record-route"):
                     problems.append((f"{r.status} to REGISTER carries Record-Route, which a "
@@ -310,8 +358,8 @@ def bye_state_invalid(ctx: Context) -> Iterable[Finding]:
     for call in ctx.calls:
         problems: list[tuple[str, list[Message]]] = []
         for d in call.dialogs:
-            if d.invite is None:
-                continue
+            if d.invite is None or d.invite.to.tag:
+                continue  # the forming INVITE is not in the capture
             callee_tag = next((t for t in d.tags if t != d.invite.from_.tag), None)
             if not callee_tag:
                 continue
@@ -408,10 +456,23 @@ def overlap_500_no_retry_after(ctx: Context) -> Iterable[Finding]:
                 continue
             req = t.request
             tags = {req.from_.tag, req.to.tag}
-            overlap = any(o is not t and {o.request.from_.tag, o.request.to.tag} == tags
-                          and o.start < req.timestamp
-                          and (o.final is None or o.final.timestamp > req.timestamp)
-                          for o in txns)
+
+            # The overlaps that oblige a 500 with Retry-After: INVITE during INVITE
+            # (RFC 3261 14.2), UPDATE during UPDATE, and an offer while an offer is
+            # pending (RFC 3311 5.2). An UPDATE without SDP during a re-INVITE is legal.
+            def bound(o, req=req) -> bool:
+                return o.request.method == req.method or (
+                    _sdp_of(req) is not None and _sdp_of(o.request) is not None
+                )
+
+            overlap = any(
+                o is not t
+                and {o.request.from_.tag, o.request.to.tag} == tags
+                and o.start < req.timestamp
+                and (o.final is None or o.final.timestamp > req.timestamp)
+                and bound(o)
+                for o in txns
+            )
             if overlap:
                 problems.append((f"500 to an overlapping {req.method} has no Retry-After; "
                                  "it must carry a random value of 0 to 10 seconds", [req, r500]))
@@ -564,7 +625,7 @@ def bnc_misuse(ctx: Context) -> Iterable[Finding]:
             for c in m.contacts:
                 if not re.search(r";bnc(\b|=|;|$)", c.uri, re.I):
                     continue
-                if c.user:
+                if "@" in c.uri.split(";")[0]:
                     problems.append((f"bnc Contact {c.uri} has a user part", [m]))
                 if re.search(r";user=", c.uri, re.I):
                     problems.append((f"bnc Contact {c.uri} has a user parameter", [m]))

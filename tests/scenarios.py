@@ -220,8 +220,16 @@ def nat_registration(path: pathlib.Path = DATA / "register.pcap"
     b.sip(0.0, CALLER, CALLEE, reg)
     b.sip(0.05, CALLEE, CALLER,
           response(200, "OK", cid, cseq=1, method="REGISTER", ttag="reg", via_host=priv,
-                   branch="z9hG4bK-reg-1",
-                   contact=f"<sip:alice@{priv}>;expires=3600", extra="Expires: 3600\n"))
+                   branch="z9hG4bK-reg-1", contact=f"<sip:alice@{priv}>;expires=3600",
+                   extra="Expires: 3600\n"))
+    # The capture runs on for 400 seconds - other traffic, nothing from the client -
+    # so the silence outlasts the NAT mapping; a capture ending sooner proves nothing.
+    b.sip(400.0, PROXY, CALLEE,
+          request("OPTIONS", "other-1@example.net", cseq=1, ttag="", branch="z9hG4bK-other",
+                  caller=PROXY))
+    b.sip(400.05, CALLEE, PROXY,
+          response(200, "OK", "other-1@example.net", method="OPTIONS", ttag="o", caller=PROXY,
+                   branch="z9hG4bK-other"))
     # The private Contact is a genuine second fault: the registrar stores an
     # unreachable binding, so inbound calls fail even before the mapping expires.
     return b.write(path), {"SIP-REGISTER-EXPIRY-EXCEEDS-NAT", "SIP-VIA-RECEIVED-MISMATCH",

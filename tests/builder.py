@@ -69,11 +69,27 @@ class Builder:
         self.packets.append(pkt)
 
     # ---- RTP ---------------------------------------------------------------
-    def rtp(self, t0: float, src: str, dst: str, sport: int, dport: int, *,
-            ssrc: int = 0x11223344, count: int = 100, pt: int = 0,
-            ptime: float = 0.02, start_seq: int = 1000, drop: set[int] | None = None,
-            payload_size: int = 160, pause: tuple[int, float] | None = None,
-            mark_pause: bool = True) -> None:
+    def rtp(
+        self,
+        t0: float,
+        src: str,
+        dst: str,
+        sport: int,
+        dport: int,
+        *,
+        ssrc: int = 0x11223344,
+        count: int = 100,
+        pt: int = 0,
+        ptime: float = 0.02,
+        start_seq: int = 1000,
+        drop: set[int] | None = None,
+        payload_size: int = 160,
+        pause: tuple[int, float] | None = None,
+        mark_pause: bool = True,
+        clock: int = 8000,
+        start_ts: int = 0,
+        dtmf: tuple[int, int, int] | None = None,
+    ) -> None:
         """Emit one RTP stream.
 
         pause: (index, seconds) — the sender goes quiet before that packet, so
@@ -81,24 +97,35 @@ class Builder:
         marker bit on the packet that resumes, as a UA doing silence suppression
         does (RFC 3550 section 5.1); clearing it models a sender that does not.
         """
+        clock_rate = clock
         drop = drop or set()
-        ts = 0
+        ts = start_ts
         clock = t0
         for i in range(count):
-            seq = start_seq + i
-            ts += int(ptime * 8000)
+            seq = (start_seq + i) & 0xFFFF
+            ts = (ts + int(ptime * clock_rate)) & 0xFFFFFFFF
             clock += ptime
             marker = False
             if pause and i == pause[0]:
-                ts += int(pause[1] * 8000)
+                ts = (ts + int(pause[1] * clock_rate)) & 0xFFFFFFFF
                 clock += pause[1]
                 marker = mark_pause
             if i in drop:
                 continue
-            header = struct.pack("!BBHII", 0x80, pt | (0x80 if marker else 0),
-                                 seq & 0xFFFF, ts, ssrc)
-            pkt = (_ether() / IP(src=src, dst=dst) / UDP(sport=sport, dport=dport)
-                   / Raw(header + b"\xd5" * payload_size))
+            ppt, pts = pt, ts
+            if dtmf and dtmf[0] <= i < dtmf[0] + dtmf[1]:
+                # An RFC 4733 event: its own payload type, the timestamp of the event's
+                # first packet held for every packet of the event (section 2.3.4).
+                ppt, pts = dtmf[2], (ts - (i - dtmf[0]) * int(ptime * clock_rate)) & 0xFFFFFFFF
+            header = struct.pack(
+                "!BBHII", 0x80, ppt | (0x80 if marker else 0), seq & 0xFFFF, pts, ssrc
+            )
+            pkt = (
+                _ether()
+                / IP(src=src, dst=dst)
+                / UDP(sport=sport, dport=dport)
+                / Raw(header + b"\xd5" * payload_size)
+            )
             pkt.time = clock - ptime
             self.packets.append(pkt)
 

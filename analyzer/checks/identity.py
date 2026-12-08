@@ -59,9 +59,14 @@ def _tns(claim) -> list[str]:
 
 def _signed(ctx: Context):
     for call in ctx.calls:
+        seen: set[tuple] = set()
         for m in call.messages:
             if not m.is_request:
                 continue
+            # A retransmission carries the same token: one request, one finding.
+            if (key := (m.method, m.cseq_number, m.branch)) in seen:
+                continue
+            seen.add(key)
             for value in m.all("Identity"):
                 if (pp := passport(value)) is not None:
                     yield call, m, pp
@@ -123,9 +128,13 @@ def _describe(claim: str, signed: str, where: str, carried: list[str]) -> str:
 @check("SIP-IDENTITY-REJECTED")
 def identity_rejected(ctx: Context) -> Iterable[Finding]:
     for call in ctx.calls:
+        seen: set[tuple] = set()
         for m in call.messages:
             if m.is_request or m.status is None:
                 continue
+            if (key := (m.status, m.method, m.cseq_number, m.to.tag)) in seen:
+                continue  # retransmitted, or the same response on two hops
+            seen.add(key)
             meaning = REJECTIONS.get(m.status)
             if meaning is None and m.status == 403 and "stale" in m.reason.lower():
                 meaning = "the Date is older than the verifier's freshness policy allows"

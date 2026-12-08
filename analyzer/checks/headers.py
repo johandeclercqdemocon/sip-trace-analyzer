@@ -20,7 +20,7 @@ from collections.abc import Iterable
 from .. import headertables
 from ..message import Message
 from ..model import Call
-from .base import Context, Finding, check, finding
+from .base import Context, Finding, _request_of, check, finding
 
 STREAM = {"TCP", "TLS", "WS", "WSS", "SCTP"}
 
@@ -35,8 +35,11 @@ def _covered(r: headertables.Required, method: str) -> bool:
             or (r.header.lower(), r.in_request, r.codes, method) in COVERED)
 
 
-def missing(m: Message) -> list[headertables.Required]:
-    """The requirements this message breaks, without the ones other checks report."""
+def missing(m: Message, request: Message | None = None) -> list[headertables.Required]:
+    """The requirements this message breaks, without the ones other checks report.
+
+    request: for a response, the request it answers, where the capture has it.
+    """
     method = (m.method if m.is_request else m.cseq[1] or m.method or "").upper()
     out = []
     for r in headertables.required():
@@ -51,6 +54,22 @@ def missing(m: Message) -> list[headertables.Required]:
         if r.when == "stream" and m.transport.upper() not in STREAM:
             continue
         if m.has(r.header) or _covered(r, method):
+            continue
+        # A 2xx to a REFER inside a dialog forms no dialog, so it owes no Contact.
+        if (
+            not m.is_request
+            and r.header == "Contact"
+            and r.method == "REFER"
+            and request is not None
+            and request.to.tag
+        ):
+            continue
+        # A 415 refusing an encoding or a language lists those instead of Accept.
+        if (
+            r.header == "Accept"
+            and r.codes == "415"
+            and (m.has("accept-encoding") or m.has("accept-language"))
+        ):
             continue
         out.append(r)
     return out
@@ -67,7 +86,7 @@ def _report(check_id: str, call: Call, requests: bool) -> Iterable[Finding]:
     for m in call.messages:
         if m.is_request != requests or m.is_duplicate:
             continue
-        for r in missing(m):
+        for r in missing(m, None if m.is_request else _request_of(call, m)):
             seen.setdefault((_describe(m), r.header), (m, r))
     if not seen:
         return

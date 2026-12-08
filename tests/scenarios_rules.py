@@ -290,23 +290,29 @@ def option_tag_misplaced(path: pathlib.Path = DATA / "rule-optiontag.pcap"
     return b.write(path), {"SIP-OPTION-TAG-MISPLACED"}
 
 
-def overlap_500(path: pathlib.Path = DATA / "rule-overlap.pcap") -> tuple[pathlib.Path, set[str]]:
-    """An UPDATE overlapping a pending re-INVITE, refused 500 with no Retry-After."""
+def overlap_500(
+    path: pathlib.Path = DATA / "rule-overlap.pcap",
+) -> tuple[pathlib.Path, set[str]]:
+    """A second UPDATE while the first is pending, refused 500 with no Retry-After
+    (RFC 3311 section 5.2)."""
     b = Builder()
     cid = "rule-overlap@example.net"
     _call(b, cid, _pcmu(CALLER, A_MEDIA), _pcmu(CALLEE, B_MEDIA), bye=False)
-    b.sip(2.0, CALLER, CALLEE, invite(cid, cseq=3, to_tag="bbb", branch="z9hG4bK-reinv-3",
-                                      body=_pcmu(CALLER, A_MEDIA, version=1,
-                                                 direction="sendonly")))
-    b.sip(2.1, CALLER, CALLEE, request("UPDATE", cid, cseq=4, branch="z9hG4bK-upd-4",
-                                       contact=f"<sip:alice@{CALLER}>"))
-    b.sip(2.15, CALLEE, CALLER, response(500, "Server Internal Error", cid, cseq=4,
-                                         method="UPDATE", branch="z9hG4bK-upd-4"))
-    b.sip(2.5, CALLEE, CALLER, response(200, "OK", cid, cseq=3, branch="z9hG4bK-reinv-3",
-                                        body=_pcmu(CALLEE, B_MEDIA, version=1,
-                                                   direction="recvonly"),
-                                        contact=f"<sip:bob@{CALLEE}>"))
-    b.sip(2.55, CALLER, CALLEE, request("ACK", cid, cseq=3, branch="z9hG4bK-ack-3"))
+    for cseq, t in ((3, 2.0), (4, 2.1)):
+        b.sip(t, CALLER, CALLEE,
+              request("UPDATE", cid, cseq=cseq, branch=f"z9hG4bK-upd-{cseq}",
+                      contact=f"<sip:alice@{CALLER}>"))
+    b.sip(
+        2.15,
+        CALLEE,
+        CALLER,
+        response(
+            500, "Server Internal Error", cid, cseq=4, method="UPDATE", branch="z9hG4bK-upd-4"
+        ),
+    )
+    b.sip(2.5, CALLEE, CALLER,
+          response(200, "OK", cid, cseq=3, method="UPDATE", branch="z9hG4bK-upd-3",
+                   contact=f"<sip:bob@{CALLEE}>"))
     return b.write(path), {"SIP-OVERLAP-500-NO-RETRY-AFTER", "SIP-NON-INVITE-FAILED"}
 
 
