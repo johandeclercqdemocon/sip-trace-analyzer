@@ -18,7 +18,7 @@ import psycopg
 DSN = os.environ.get("SIPTRACE_DSN",
                      "postgresql://siptrace:siptrace@localhost:55432/siptrace")
 IANA_DIR = pathlib.Path(__file__).parent.parent / "iana"
-SOURCES = ("sip-parameters", "sdp-parameters", "rtp-parameters", "sip-events")
+SOURCES = ("sip-parameters", "sdp-parameters", "rtp-parameters", "sip-events", "media-types")
 NS = "{http://www.iana.org/assignments}"
 
 # The field that names a record, in order of preference. Registries differ:
@@ -57,6 +57,8 @@ def records(source: str):
                       if child.tag not in (NS + "xref",)}
             if "type" in fields and "subtype" in fields:          # media types: audio/PCMU
                 value = f"{fields['type']}/{fields['subtype']}"
+            elif source == "media-types" and fields.get("name"):  # the full registry
+                value = f"{reg.get('id')}/{fields['name']}"
             else:
                 value = next((fields[k] for k in KEY_FIELDS if fields.get(k)), "")
             if not value:

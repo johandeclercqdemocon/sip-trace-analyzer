@@ -146,6 +146,11 @@ def bundle_mid_missing(ctx: Context) -> Iterable[Finding]:
                        enumerate(zip(sdp.media, mids, strict=True)) if mid is None]
             if unnamed:
                 problems.append(f"{', '.join(unnamed)} has no a=mid, so no grouping may be applied")
+            bundled = [t for v in groups if v.split()[:1] and v.split()[0].upper() == "BUNDLE"
+                       for t in v.split()[1:]]
+            if twice := sorted({t for t in bundled if bundled.count(t) > 1}):
+                problems.append(f"mid {', '.join(twice)} is in more than one BUNDLE group, which "
+                                "RFC 9143 section 5 forbids")
             for value in groups:
                 parts = value.split()
                 dangling = [t for t in parts[1:] if t not in mids]
@@ -175,6 +180,10 @@ def bundle_answer_inconsistent(ctx: Context) -> Iterable[Finding]:
                          for t in answer_tags if t in by_mid and by_mid[t].is_disabled]
             problems += [f"mid {_mid(md)} carries a=bundle-only, which an answer must never include"
                          for md in ex.answer_sdp.media if md.has_attr("bundle-only")]
+            problems += [f"mid {_mid(md)} is bundled but carries a=rtcp, which no bundled m= "
+                         "section of an answer may include (RFC 9143 section 9.3.1.2)"
+                         for md in ex.answer_sdp.media
+                         if _mid(md) in answer_tags and not md.is_disabled and md.has_attr("rtcp")]
             if problems:
                 yield finding("SDP-BUNDLE-ANSWER-INCONSISTENT", call,
                               "the answer's BUNDLE group breaks the answer rules: "

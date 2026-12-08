@@ -31,6 +31,19 @@ VENDOR = {
     ),
     "event_package": {"check-sync", "as-feature-event", "keep-alive", "talk", "hold", "line-seize"},
     "uri_param": {"rinstance", "line"},
+    # Codec names in a=rtpmap that no IANA media type has: Google's and Skype's own
+    # codecs and Chrome's surround Opus. kb_note topic "codecs" explains them.
+    "codec": {"audio/isac", "audio/silk", "audio/multiopus"},
+}
+
+# RTP payload formats registered as IANA media types but missing from the RTP
+# Payload Format Media Types registry, which IANA closed (RFC 9751) because the
+# Media Types registry is the authoritative list. Used only until iana/media-types.xml
+# is fetched (make corpus), which holds them all.
+MEDIA_TYPES_AFTER_CLOSURE = {
+    "audio/evs",        # 3GPP TS 26.445, the VoLTE/VoNR codec
+    "video/h265",       # RFC 7798
+    "video/h266",       # RFC 9328
 }
 
 
@@ -64,6 +77,7 @@ class Registry:
     event_packages: set[str] = field(default_factory=set)
     event_templates: set[str] = field(default_factory=set)
     uri_params: set[str] = field(default_factory=set)
+    media_types: dict[str, str] = field(default_factory=dict)   # 'audio/opus' -> clock rate or ''
 
     @property
     def loaded(self) -> bool:
@@ -91,6 +105,17 @@ class Registry:
         if not param or t not in self.rtcp_fb_params:
             return True                   # app, trr-int and 3gpp-* take free-form values
         return param.split()[0].lower() in self.rtcp_fb_params[t]
+
+    def codec_known(self, kind: str, name: str) -> bool:
+        """An a=rtpmap encoding name, under the media type of its m= line."""
+        key = f"{kind.lower()}/{name.lower()}"
+        return (key in self.media_types or key in VENDOR["codec"]
+                or key in MEDIA_TYPES_AFTER_CLOSURE)
+
+    def codec_rate(self, kind: str, name: str) -> int | None:
+        """The one clock rate the registry gives for a codec, or None when it allows any."""
+        rate = self.media_types.get(f"{kind.lower()}/{name.lower()}", "")
+        return int(rate) if rate.isdigit() else None
 
     def event_known(self, event: str) -> bool:
         """'presence', 'presence.winfo': the package and every template must be registered."""
@@ -150,6 +175,14 @@ def get() -> Registry:
     for rid, rec in _records("rtp-parameters"):
         if rid in ("rtp-parameters-10", "sdes-compact-header-extensions"):
             r.extmap_uris.add(_text(rec.find(NS + "name")))
+        elif rid == "rtp-parameters-2":
+            key = f"{_text(rec.find(NS + 'type'))}/{_text(rec.find(NS + 'subtype'))}".lower()
+            r.media_types[key] = _text(rec.find(NS + "clock_rate"))
+    # The full Media Types registry, when fetched, adds every format registered since.
+    for rid, rec in _records("media-types"):
+        name = _text(rec.find(NS + "name"))
+        if rid in ("audio", "video", "text", "application") and name:
+            r.media_types.setdefault(f"{rid}/{name}".lower(), "")
     for rid, rec in _records("sip-parameters"):
         value = _text(rec.find(NS + "value"))
         if rid == "sip-parameters-4":

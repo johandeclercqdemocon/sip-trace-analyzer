@@ -3,7 +3,7 @@
 Give it a SIP capture; it tells you what is wrong with each call, and which RFC
 section says so.
 
-- **99 checks** covering SIP signalling, SDP offer/answer, RTP media, NAT,
+- **137 checks** covering SIP signalling, SDP offer/answer, RTP media, NAT,
   authentication, WebRTC (ICE, DTLS, BUNDLE), STIR/SHAKEN caller identity, and PSTN
   interworking.
 - **A knowledge base of 303 RFCs** (SIP, SDP, RTP, WebRTC: 11,096 sections and
@@ -43,7 +43,7 @@ and tells you what to fix.
 |---|---|
 | [INSTALL.md](INSTALL.md) | installing, updating, settings, troubleshooting |
 | [docs/configuration.md](docs/configuration.md) | every configuration file, and which ones to leave alone |
-| [docs/checks.md](docs/checks.md) | all 99 checks: what each detects, its RFCs, where its code is, and how the set grew |
+| [docs/checks.md](docs/checks.md) | all 137 checks: what each detects, its RFCs, where its code is, and how the set grew |
 | [docs/candidates.md](docs/candidates.md) | where checks come from: the rules a capture can show, every candidate check, and what was decided |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | how the code works, adding checks and RFCs |
 | [docs/corpus.md](docs/corpus.md) | which RFCs are in the knowledge base, and why |
@@ -185,12 +185,12 @@ Postgres listens on `localhost:55432`, this computer only (`siptrace` / `siptrac
 | `header_usage` | 863 | the header applicability tables of RFC 3261 and of the RFCs defining PRACK, UPDATE, SUBSCRIBE, NOTIFY, MESSAGE, PUBLISH and INFO, each row with its RFC and section |
 | `sip_method` | 14 | curated behavioural flags |
 | `timer` | 14 | RFC 3261 Table 4 + what each timer causes in a trace |
-| `diagnostic_check` | 99 | the failure catalog, all 99 implemented, each row with the check's code (module, function, line, source) |
-| `check_module` | 10 | every module of `analyzer/checks/`, source and SHA-256: the copy `--from-db` and `kb.py run` execute |
+| `diagnostic_check` | 137 | the failure catalog, all 137 implemented, each row with the check's code (module, function, line, source) |
+| `check_module` | 12 | every module of `analyzer/checks/`, source and SHA-256: the copy `--from-db` and `kb.py run` execute |
 | `kb_note` | 18 | interop lore that does not fit a single check, including the browser SDP no RFC defines |
 | `iana_entry` | 2 010 | the IANA SIP, SDP, RTP and event-package registries as published (`iana/*.xml`) |
 | `mining_rule` | 1 981 | the required rules a capture can show, as `ingest/mine_rules.py` selects them: where new checks are looked for |
-| `check_candidate` | 45 | every candidate check a rule review produced, its rules, risks and decision (`ingest/candidates.py`, [docs/candidates.md](docs/candidates.md)) |
+| `check_candidate` | 46 | every candidate check a rule review produced, its rules, risks and decision (`ingest/candidates.py`, [docs/candidates.md](docs/candidates.md)) |
 
 ## Web UI
 
@@ -299,7 +299,7 @@ loop from the other side: no check can report a finding the catalog cannot expla
 
 ## What it checks
 
-99 checks across capture quality, signalling, routing, NAT, auth, registration,
+137 checks across capture quality, signalling, routing, NAT, auth, registration,
 timers, SDP and RTP.
 The ones that matter most in practice:
 
@@ -394,7 +394,7 @@ analyzer/sdp.py           SDP parsing
 analyzer/readers.py       pcap and text log readers, format detection
 analyzer/ocom.py          OCOM message-flow HTML export reader
 analyzer/model.py         transactions, dialogs, offer/answer, RTP streams
-analyzer/checks/          the 99 checks
+analyzer/checks/          the 137 checks
 analyzer/registry.py      the IANA registries for the checks, read from iana/*.xml
 analyzer/report.py        findings joined to the knowledge base
 api/  web/                HTTP API and React UI

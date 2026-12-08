@@ -150,7 +150,8 @@ def webrtc_bundle(path: pathlib.Path = DATA / "webrtc-bundle.pcap") -> tuple[pat
     return (_call(path, "webrtc-bundle@example.net", offer, answer, tcp=True),
             {"SDP-BUNDLE-MID-MISSING", "SDP-BUNDLE-MUX-VIOLATION",
              "SDP-BUNDLE-ANSWER-INCONSISTENT", "SDP-RTCP-MUX-ONLY-REJECTED",
-             "SDP-PORT-ZERO"})                    # the declined video, correctly reported too
+             "SDP-PORT-ZERO",                     # the declined video, correctly reported too
+             "SDP-PORT-ZERO-CANDIDATES"})         # and it still lists its ICE candidates
 
 
 def webrtc_rtp_details(path: pathlib.Path = DATA / "webrtc-rtp.pcap") -> tuple[pathlib.Path, set[str]]:

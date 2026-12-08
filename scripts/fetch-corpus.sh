@@ -36,7 +36,7 @@ OPTIONAL=(9248 9627 9725 9796 9993 10034)
 IANA=(2 3 4 5 6 7 8 9 10 11)
 
 # Whole registries as XML: every sub-registry in one file, with references.
-IANA_XML=(sip-parameters sdp-parameters rtp-parameters sip-events)
+IANA_XML=(sip-parameters sdp-parameters rtp-parameters sip-events media-types)
 
 mkdir -p rfc iana
 missing=()

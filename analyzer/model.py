@@ -360,7 +360,10 @@ def _build_dialogs(call: Call) -> None:
             call.dialogs.append(d)
         d.messages.append(m)
 
-        if m.is_request and m.method == "INVITE" and d.invite is None:
+        # The dialog-forming INVITE has no to-tag, so it is attached below. One met
+        # here is a re-INVITE: it stands in only when the forming INVITE was not
+        # captured, and it must not displace it (its SDP is a later offer).
+        if m.is_request and m.method == "INVITE" and d.invite is None and not m.to.tag:
             d.invite = m
             d.caller, d.callee = m.src, m.dst
         if m.is_provisional and m.method == "INVITE":
@@ -391,6 +394,8 @@ def _build_dialogs(call: Call) -> None:
                     if t.request is not None and not t.request.to.tag
                     and t.request.leg == d.leg
                     and t.request.from_.tag in d.tags), None)
+        if inv is None:
+            inv = next((m for m in d.messages if m.is_request and m.method == "INVITE"), None)
         if inv is not None:
             d.invite = inv
             d.caller, d.callee = inv.src, inv.dst
@@ -435,20 +440,44 @@ def _track_offer_answer(d: Dialog, call: Call) -> None:
         seen_ids.add(ident)
         unique.append(m)
 
-    pending: SdpExchange | None = None
+    # Pair each answer with the offer it answers (RFC 3264, RFC 3261 section 13.2.1):
+    # an offer in a request is answered in a response to that same request; an offer
+    # in a response (offerless INVITE) is answered in the ACK or a PRACK. Several
+    # offers can be open at once - the same INVITE on two hops, or a second offer
+    # sent too early - so each answer goes to the latest open offer it can answer.
+    # A response whose own request carried SDP and that answers nothing open is a
+    # repeat of an answer already given (the 200 after a 183), not a new offer.
+    open_: list[SdpExchange] = []
     for m in unique:
         body = _sdp_of(m)
         if body is None:
             continue
-        if pending is None:
-            pending = SdpExchange(offer=m, offer_sdp=body)
-            d.exchanges.append(pending)
-        else:
+        target = next((ex for ex in reversed(open_) if _answers(ex.offer, m)), None)
+        if target is not None:
             # An identical retransmitted offer is not an answer.
-            if m.is_request and pending.offer.is_request and body.raw == pending.offer_sdp.raw:
+            if not (m.is_request and target.offer.is_request
+                    and body.raw == target.offer_sdp.raw):
+                target.answer, target.answer_sdp = m, body
+                open_.remove(target)
+            continue
+        if m.is_request and m.method == "ACK":
+            continue
+        if not m.is_request:
+            req = next((t.request for t in call.transactions if m in t.responses), None)
+            if req is not None and _sdp_of(req) is not None:
                 continue
-            pending.answer, pending.answer_sdp = m, body
-            pending = None
+        ex = SdpExchange(offer=m, offer_sdp=body)
+        d.exchanges.append(ex)
+        open_.append(ex)
+
+
+def _answers(offer: Message, m: Message) -> bool:
+    """Whether m can carry the answer to the offer in `offer`."""
+    if offer.is_request:
+        return (not m.is_request and m.cseq_number == offer.cseq_number
+                and m.method == offer.method and m.status != 100)
+    return (m.is_request and m.method in ("ACK", "PRACK")
+            and (m.method == "PRACK" or m.cseq_number == offer.cseq_number))
 
 
 def _build_streams(packets: list[RtpPacket]) -> list[RtpStream]:

@@ -47,7 +47,9 @@ REVIEWS = [
             "decision on which tiers to build. During the review the user asked for a check "
             "on all mandatory header fields of requests and responses, which was built at "
             "once and replaces the narrower header candidates; and a question about "
-            "a=inactive and c=0.0.0.0 led to a fix of SDP-HOLD-INCONSISTENT."),
+            "a=inactive and c=0.0.0.0 led to a fix of SDP-HOLD-INCONSISTENT. The user then "
+            "chose to build all three tiers, plus a codec registry check raised by a question "
+            "about dynamic codecs: 38 new checks, 97 to 137 in this review."),
         "counts": [
             {"step": "required rules (MUST, MUST NOT, SHALL, REQUIRED)", "remaining": 10405},
             {"step": "outside the RTSP/MRCP area", "remaining": 9074},
@@ -192,6 +194,18 @@ CANDIDATES = [
       rationale="Which copy wins is implementation-defined, so two boxes can disagree on "
                 "the dialog's tags.",
       false_positives="Low."),
+
+    C("SDP-CODEC-UNREGISTERED", "new", "A", "proposed", "registry", "minor",
+      "Codec name in a=rtpmap that is not a registered media type, or at the wrong rate",
+      "An a=rtpmap encoding name that no IANA media type registers (G729a, typos), a clock rate "
+      "other than the registered one, or opus written other than opus/48000/2.",
+      [(8866, "6.6", "MUST define the set of valid encoding names"),
+       (7587, "7", "The RTP clock rate in \"a=rtpmap\" MUST be 48000")],
+      rationale="Raised by the user's question whether the knowledge base has dynamic codecs: "
+                "it holds the IANA payload type and media type registries, but nothing checked "
+                "rtpmap names against them.",
+      false_positives="Low once iana/media-types.xml is fetched; until then EVS, H265 and H266 "
+                      "are listed by hand, and vendor codecs (iSAC, SILK, multiopus) are exempt."),
 
     # ------------------------------------------------------------------ tier B
     C("SDP-OFFER-WHILE-PENDING", "new", "B", "proposed", "media", "major",
@@ -445,7 +459,7 @@ CANDIDATES = [
       "a=rtcp in a bundled m= section of an answer; one m= section in two BUNDLE groups.",
       [(9143, "9.3.1.2", "MUST NOT include an SDP 'rtcp' attribute in any bundled"),
        (9143, "5", "MUST NOT be associated with more than one BUNDLE group")],
-      check_ids=["SDP-BUNDLE-ANSWER-INCONSISTENT", "SDP-BUNDLE-MUX-VIOLATION"]),
+      check_ids=["SDP-BUNDLE-ANSWER-INCONSISTENT", "SDP-BUNDLE-MID-MISSING"]),
 
     # ------------------------------------------------------------------ left out
     C("EXCLUDED-BODY-CONTENTS", "excluded", None, "rejected", None, None,
@@ -477,3 +491,20 @@ CANDIDATES = [
                 "exist use whole RFC timer values with margin.",
       decided_on="2026-12-08", decision="Left out of this review."),
 ]
+
+
+# ---------------------------------------------------------------- decisions
+# 2026-12-08 18:33, the user on the candidate list: "all three" (tiers A, B and C),
+# and for SDP-CODEC-UNREGISTERED: "build it in this batch also". Every proposed
+# candidate was built, each as the check of the same name; the BUNDLE fix went into
+# the two existing BUNDLE checks.
+BUILT_ALL_TIERS = ("Built on 2026-12-08 when the user chose all three tiers; scenario in "
+                   "tests/scenarios_rules.py.")
+for _c in CANDIDATES:
+    if _c["status"] == "proposed":
+        _c["status"] = "implemented"
+        _c["check_ids"] = _c["check_ids"] or [_c["id"]]
+        _c["decided_on"] = "2026-12-08"
+        _c["decision"] = BUILT_ALL_TIERS
+del _c
+
