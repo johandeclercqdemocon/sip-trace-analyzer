@@ -4,7 +4,7 @@ A bot that reads SIP traces and tells you what is wrong with them, deterministic
 and with an RFC citation behind every finding.
 
 Two parts: a **knowledge base** distilled from the RFCs into Postgres, and an
-**analyser** that reconstructs calls from a capture and runs 71 checks against them.
+**analyser** that reconstructs calls from a capture and runs 97 checks against them.
 
 No model inference anywhere in the pipeline.
 
@@ -115,8 +115,8 @@ Postgres listens on `localhost:55432` (`siptrace` / `siptrace` / db `siptrace`).
 | `header_usage` | 390 | RFC 3261 Tables 2 and 3, machine-readable |
 | `sip_method` | 14 | curated behavioural flags |
 | `timer` | 14 | RFC 3261 Table 4 + what each timer causes in a trace |
-| `diagnostic_check` | 71 | the failure catalog, all 71 implemented |
-| `kb_note` | 16 | interop lore that does not fit a single check, including the browser SDP no RFC defines |
+| `diagnostic_check` | 97 | the failure catalog, all 97 implemented |
+| `kb_note` | 18 | interop lore that does not fit a single check, including the browser SDP no RFC defines |
 | `iana_entry` | 2 010 | the IANA SIP, SDP, RTP and event-package registries as published (`iana/*.xml`) |
 
 ## Web UI
@@ -204,7 +204,7 @@ loop from the other side: no check can report a finding the catalog cannot expla
 
 ## What it checks
 
-71 checks across capture quality, signalling, routing, NAT, auth, registration,
+97 checks across capture quality, signalling, routing, NAT, auth, registration,
 timers, SDP and RTP.
 The ones that matter most in practice:
 
@@ -239,6 +239,26 @@ The ones that matter most in practice:
   inconsistent hold, unbumped `o=` versions, DTMF mismatches, reordered `m=` lines.
 - **RTP** — no stream despite a completed negotiation, one-way audio, unnegotiated
   payload types, SSRC changes, sequence gaps, timestamp jumps, absent RTCP, high jitter.
+
+- **Registry** — values the IANA registries do not hold: SDP attributes (and attributes
+  at a level their registration does not allow), m= protocols, b= types, rtcp-fb values,
+  header-extension URIs, group semantics, SIP option tags, event packages and URI
+  parameters. These are **major**: an unregistered value is treated as a configuration
+  fault. Values real stacks send that the knowledge base documents (browser SDP such as
+  `msid-semantic` and `transport-cc`, vendor event packages such as `check-sync`) are
+  exempt; the list is `VENDOR` in `analyzer/registry.py`, each entry backed by a note.
+  The checks read `iana/*.xml` directly, so they run without the database.
+- **WebRTC** — ICE credentials missing or of illegal length, DTLS roles that cannot
+  connect, DTLS without a fingerprint, BUNDLE groups naming absent media or answered
+  against the rules, conflicting IDENTICAL-category attributes inside a bundle,
+  rtcp-mux-only answered without rtcp-mux, reused header-extension IDs, rtx without a
+  valid apt, simulcast layers with no rid, and data channels offered and answered in
+  different SCTP syntaxes.
+- **STIR/SHAKEN** — a PASSporT more than 60 s from its Date, one signing numbers the
+  request does not carry (including national-versus-E.164), verification failures
+  (428, 436, 437, 438, stale 403), and the SHAKEN attestation level as information.
+- **Interworking** — a Q.850 cause in Reason that neither RFC 3398 table maps to the
+  SIP response code.
 
 `kb.py check --category media` lists any category in full.
 
@@ -277,7 +297,8 @@ analyzer/sdp.py           SDP parsing
 analyzer/readers.py       pcap and text log readers, format detection
 analyzer/ocom.py          OCOM message-flow HTML export reader
 analyzer/model.py         transactions, dialogs, offer/answer, RTP streams
-analyzer/checks/          the 71 checks
+analyzer/checks/          the 97 checks
+analyzer/registry.py      the IANA registries for the checks, read from iana/*.xml
 analyzer/report.py        findings joined to the knowledge base
 api/  web/                HTTP API and React UI
 tests/                    builder, scenarios, assertions

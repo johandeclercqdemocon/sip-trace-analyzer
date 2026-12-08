@@ -49,6 +49,7 @@ class Media:
     formats: list[str] = field(default_factory=list)
     connection: str | None = None       # media-level c=, overrides session level
     attributes: list[tuple[str, str]] = field(default_factory=list)
+    bandwidth: list[tuple[str, str]] = field(default_factory=list)     # b=<bwtype>:<value>
     rtpmap: dict[int, tuple[str, int]] = field(default_factory=dict)   # pt -> (name, rate)
     fmtp: dict[int, str] = field(default_factory=dict)
 
@@ -57,6 +58,10 @@ class Media:
             if k == name:
                 return v
         return None
+
+    def attrs(self, name: str) -> list[str]:
+        """Every value of an attribute that may repeat (candidate, extmap, rid ...)."""
+        return [v for k, v in self.attributes if k == name]
 
     def has_attr(self, name: str) -> bool:
         return any(k == name for k, _ in self.attributes)
@@ -117,6 +122,7 @@ class Sdp:
     session_name: str = ""
     connection: str | None = None       # session-level c=
     attributes: list[tuple[str, str]] = field(default_factory=list)
+    bandwidth: list[tuple[str, str]] = field(default_factory=list)     # session-level b=
     media: list[Media] = field(default_factory=list)
     parse_errors: list[str] = field(default_factory=list)
 
@@ -158,6 +164,16 @@ class Sdp:
         """Effective direction: media level wins, then session level, default sendrecv."""
         return m.direction or self.session_direction or "sendrecv"
 
+    def attr_for(self, m: Media, name: str) -> str | None:
+        """An attribute that may sit at media or session level; media level wins."""
+        value = m.attr(name)
+        if value is not None:
+            return value
+        return next((v for k, v in self.attributes if k == name), None)
+
+    def session_attrs(self, name: str) -> list[str]:
+        return [v for k, v in self.attributes if k == name]
+
     def audio(self) -> Media | None:
         return next((m for m in self.media if m.kind == "audio"), None)
 
@@ -189,6 +205,10 @@ def parse(body: str) -> Sdp | None:
         elif kind == "m":
             current = _parse_media(value, sdp)
             sdp.media.append(current)
+        elif kind == "b":
+            bwtype, _, bw = value.partition(":")
+            (current.bandwidth if current is not None else sdp.bandwidth).append(
+                (bwtype.strip(), bw.strip()))
         elif kind == "a":
             name, _, val = value.partition(":")
             name = name.strip().lower()

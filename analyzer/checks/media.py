@@ -114,7 +114,9 @@ def transport_profile_mismatch(ctx: Context) -> Iterable[Finding]:
                     "SDP-TRANSPORT-PROFILE-MISMATCH", call,
                     f"media transport profile differs: offer m= uses {om.proto}, answer uses "
                     f"{am.proto}", ex.offer, ex.answer)
-            elif om.is_secure and bool(om.crypto) != bool(am.crypto):
+            # DTLS-SRTP (UDP/TLS/RTP/SAVP...) keys in the handshake, not a=crypto; an offer
+            # carrying both lets the answer pick DTLS. SDP-DTLS-* cover that path.
+            elif om.is_secure and "TLS" not in om.proto.upper() and bool(om.crypto) != bool(am.crypto):
                 side = "answer" if om.crypto else "offer"
                 yield finding(
                     "SDP-TRANSPORT-PROFILE-MISMATCH", call,

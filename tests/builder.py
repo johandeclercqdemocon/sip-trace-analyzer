@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 import struct
 
-from scapy.all import IP, UDP, Ether, Raw, wrpcap
+from scapy.all import IP, TCP, UDP, Ether, Raw, wrpcap
 
 CALLER = "203.0.113.10"
 CALLEE = "198.51.100.20"
@@ -25,6 +26,7 @@ def _ether():
 class Builder:
     def __init__(self) -> None:
         self.packets: list = []
+        self._tcp_seq: dict[tuple, int] = {}
 
     # ---- SIP ---------------------------------------------------------------
     def sip(self, t: float, src: str, dst: str, raw: str,
@@ -43,6 +45,28 @@ class Builder:
                    / UDP(sport=sport, dport=dport) / Raw(payload))
             pkt.time = t + offset
             self.packets.append(pkt)
+
+    def sip_tcp(self, t: float, src: str, dst: str, raw: str,
+                sport: int = 5060, dport: int = 5060) -> None:
+        """Add one SIP message as a single TCP segment, Via transport set to TCP.
+
+        Each direction keeps its own sequence numbers, as the reader's stream
+        reassembly expects. Large SDP (WebRTC) belongs on TCP: over UDP it would
+        rightly trip SIP-UDP-OVERSIZE.
+        """
+        text = raw.replace("SIP/2.0/UDP", "SIP/2.0/TCP").replace("\n", "\r\n")
+        # On a stream Content-Length delimits the message, so it must count the CRLF body.
+        head, _, body = text.partition("\r\n\r\n")
+        head = re.sub(r"(?mi)^Content-Length:.*$", f"Content-Length: {len(body.encode())}", head)
+        payload = f"{head}\r\n\r\n{body}".encode()
+        flow = (src, sport, dst, dport)
+        seq = self._tcp_seq.get(flow, 1000)
+        self._tcp_seq[flow] = seq + len(payload)
+        self._ip_id = getattr(self, "_ip_id", 1000) + 1
+        pkt = (_ether() / IP(src=src, dst=dst, id=self._ip_id)
+               / TCP(sport=sport, dport=dport, flags="PA", seq=seq, ack=1) / Raw(payload))
+        pkt.time = t
+        self.packets.append(pkt)
 
     # ---- RTP ---------------------------------------------------------------
     def rtp(self, t0: float, src: str, dst: str, sport: int, dport: int, *,
