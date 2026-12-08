@@ -174,6 +174,7 @@ containers carry their own copy), and `make load` for the knowledge-base files.
 | Which RFCs are in the corpus | `ingest/corpus.py` **and** `scripts/fetch-corpus.sh` | must list the same RFCs; a test checks it. Then `make corpus` and `make load`. See CONTRIBUTING.md, *Adding an RFC*. |
 | IANA registries | `iana/*.xml`, `iana/*.csv` | refreshed by `make corpus`; read by the checks directly and by the loader. |
 | The check catalog and notes | `ingest/curated.py` | titles, severities, causes, fixes, citations. Every citation must resolve (`make load` prints `0 unresolved citation(s)`). |
+| The check logic | `analyzer/checks/*.py` | the master. `make load` (and `make up`, when it changed) copies it into `check_module` and `diagnostic_check`; `kb.py run` and `analyze.py --from-db` run that copy. Never edit the copy. |
 | Vendor values the registry checks accept | `VENDOR` in `analyzer/registry.py` | each needs a note in `curated.py`; a test checks it. |
 | Registry corrections | `USAGE_OVERRIDES` in `analyzer/registry.py` | where an RFC allows a level the IANA entry has not caught up with. |
 | Database structure | `db/schema.sql` + `db/migrations/` | never edit an applied migration; add a new numbered one. Applied at start-up. |

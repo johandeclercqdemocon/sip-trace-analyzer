@@ -39,22 +39,31 @@ def bootstrap_knowledge_base() -> None:
     and takes a few seconds. It runs when the database is empty, and also when the
     image carries a different set of RFCs than the database holds or the registries
     were never loaded - which is what an upgrade to a larger corpus looks like.
-    Re-running the loaders by hand is still supported (`make load`).
+    When only the check code changed, the catalog and its logic copy are reloaded
+    (under a second). Re-running the loaders by hand is still supported (`make load`).
     """
     rfc_dir = pathlib.Path("/app/rfc")
     on_disk = sorted(int(p.stem.removeprefix("rfc")) for p in rfc_dir.glob("rfc*.txt"))
     state = db.row("SELECT (SELECT array_agg(number ORDER BY number) FROM rfc) AS rfcs,"
                    " (SELECT count(*) FROM diagnostic_check) AS checks,"
                    " (SELECT count(*) FROM iana_entry) AS iana")
-    if (state["rfcs"] or []) == on_disk and state["checks"] and state["iana"]:
-        return
-
-    print("knowledge base is empty or out of date; loading the bundled corpus…", flush=True)
     sys.path.insert(0, "/app/ingest")
     import load_iana
     import load_protocol
     import load_rfcs
 
+    if (state["rfcs"] or []) == on_disk and state["checks"] and state["iana"]:
+        # The corpus is current. The check logic may not be: new check code arrives
+        # with every update, and the database keeps a copy of it (analyzer/dblogic.py).
+        from analyzer import dblogic
+        stored = {r["name"]: r["sha256"] for r in db.rows("SELECT name, sha256 FROM check_module")}
+        code = {name: dblogic.sha256(src) for name, src in dblogic.code_modules().items()}
+        if stored != code:
+            print("check code changed; refreshing the catalog and its logic copy…", flush=True)
+            load_protocol.main()
+        return
+
+    print("knowledge base is empty or out of date; loading the bundled corpus…", flush=True)
     load_rfcs.main()
     load_protocol.main()
     load_iana.main()

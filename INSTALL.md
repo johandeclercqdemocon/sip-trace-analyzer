@@ -138,6 +138,8 @@ database, so **`make up` must be running** first.
 ./.venv/bin/python analyze.py capture.pcap --ladder           # plus the message ladder
 ./.venv/bin/python kb.py attr ice-ufrag                       # look up an SDP attribute
 ./.venv/bin/python kb.py code 488                             # what a response code means
+./.venv/bin/python kb.py run SIP-ACK-MISSING tests/data/missing_ack.pcap   # one check, logic from the database
+./.venv/bin/python analyze.py tests/data/missing_ack.pcap --from-db       # all checks, logic from the database
 make test                                                     # the test suite: all passed
 ```
 
@@ -147,8 +149,8 @@ make test                                                     # the test suite: 
 |---|---|
 | 0 | analysed; nothing critical or major |
 | 1 | analysed; at least one critical or major finding |
-| 2 | the file contains no SIP the analyser can read |
-| 3 | the knowledge base is not reachable: run `make up` |
+| 2 | the file contains no SIP the analyser can read, or an unknown check id was given |
+| 3 | the knowledge base is not reachable, or holds no check logic yet: run `make up` |
 
 ---
 

@@ -85,6 +85,7 @@ Read any cited section in full with `./.venv/bin/python kb.py section 3261 13.2.
 | see what it is doing | `make logs` |
 | delete all traces and start clean | `make reset` |
 | analyse from the command line | `./.venv/bin/python analyze.py capture.pcap` (after `make dev`) |
+| run one check, from the logic in the database | `./.venv/bin/python kb.py run SIP-ACK-MISSING capture.pcap` |
 | list every command | `make help` |
 
 The command-line tool exits with **1** when it finds anything critical or major, so
@@ -163,6 +164,8 @@ file mixing link layers is reported — that usually means two capture points we
 ./.venv/bin/python kb.py attr ice-ufrag          # any SDP attribute: usage, mux category, RFCs
 ./.venv/bin/python kb.py iana rport              # every IANA SIP, SDP, RTP and event registry
 ./.venv/bin/python kb.py rfcs --area webrtc -v   # the corpus, and why each RFC is in it
+./.venv/bin/python kb.py run SIP-ACK-MISSING capture.pcap   # run checks from the database
+./.venv/bin/python analyze.py capture.pcap --from-db       # the whole analysis, same
 ```
 
 Postgres listens on `localhost:55432`, this computer only (`siptrace` / `siptrace` / db `siptrace`; `make shell-db` opens it).
@@ -177,7 +180,8 @@ Postgres listens on `localhost:55432`, this computer only (`siptrace` / `siptrac
 | `header_usage` | 390 | RFC 3261 Tables 2 and 3, machine-readable |
 | `sip_method` | 14 | curated behavioural flags |
 | `timer` | 14 | RFC 3261 Table 4 + what each timer causes in a trace |
-| `diagnostic_check` | 97 | the failure catalog, all 97 implemented |
+| `diagnostic_check` | 97 | the failure catalog, all 97 implemented, each row with the check's code (module, function, line, source) |
+| `check_module` | 9 | every module of `analyzer/checks/`, source and SHA-256: the copy `--from-db` and `kb.py run` execute |
 | `kb_note` | 18 | interop lore that does not fit a single check, including the browser SDP no RFC defines |
 | `iana_entry` | 2 010 | the IANA SIP, SDP, RTP and event-package registries as published (`iana/*.xml`) |
 
@@ -255,6 +259,29 @@ control, and every one of those rows is regenerated from them. Three things exis
 in the volume: uploaded traces, consultations, and the review state of the Consult
 facts — the candidates, and the notes you approved from them (`kb_note` rows with
 `curated = FALSE`). A reload leaves all three alone; `down -v` does not.
+
+## The check logic in the database
+
+Each check has a description (title, severity, fix, citations) and code. **Both are in
+the knowledge base.** The description comes from `ingest/curated.py`; the code is
+copied from `analyzer/checks/` at every load: each module whole, with its SHA-256, into
+`check_module`, and each check's function, file and line into its `diagnostic_check`
+row.
+
+**The Python files are the master.** The database holds a copy, refreshed by
+`make load` and automatically by `make up` when the check code changed. To change a
+check, edit the file; an edit made in the database is replaced at the next load.
+
+The copy is runnable on its own. `kb.py run CHECK-ID… capture.pcap` runs chosen checks
+and `analyze.py capture.pcap --from-db` runs all of them, rebuilt from the database
+rather than imported from the files. Both say first whether the copy is identical to the
+code; if not, which modules differ, since that is what will run. A test runs every
+example capture both ways and requires identical findings.
+
+```sql
+SELECT id, logic_module, logic_function, logic_line FROM diagnostic_check ORDER BY id;
+SELECT logic_source FROM diagnostic_check WHERE id = 'SIP-ACK-MISSING';
+```
 
 ## Citation integrity
 
