@@ -28,7 +28,7 @@ make test lint
  analyzer/model.py ────── Call → Transaction → Dialog → SdpExchange
         │                 RTP packets → RtpStream
         ▼
- analyzer/checks/ ─────── 97 checks, each yielding Findings
+ analyzer/checks/ ─────── 99 checks, each yielding Findings
         │
         ▼
  analyzer/report.py ───── joins findings to the knowledge base (severity,
@@ -43,7 +43,7 @@ The knowledge base is built separately and read at report time:
  rfc/*.txt  iana/*.csv        ingest/curated.py
         │                            │
         ├── ingest/rfcparse.py       │   hand-written diagnostic knowledge
-        ├── ingest/header_tables.py  │
+        ├── analyzer/headertables.py │
         ▼                            ▼
     ingest/load_rfcs.py      ingest/load_protocol.py
         │                            │
@@ -108,6 +108,16 @@ approval whose citations re-resolve at that moment.
 
 ## Adding a check
 
+0. **Start from a candidate.** `./.venv/bin/python kb.py candidates --status proposed`
+   lists checks a rule review found but nobody built yet, each with the RFC rules it
+   rests on and its false-positive risk ([docs/candidates.md](docs/candidates.md)). A
+   new idea goes into `ingest/candidates.py` first, quoting its rules; `make load`
+   reports a quote it cannot find. When the check is built, set the candidate's
+   `status` to `implemented` and its `check_ids` to the check. Mandatory header fields
+   need no new check: `SIP-REQUEST-HEADER-MISSING` and `SIP-RESPONSE-HEADER-MISSING`
+   read every 'm' row of the RFCs' own header tables (`analyzer/headertables.py`), so
+   a method whose RFC is added to the corpus with a table is covered by adding it to
+   `DEFINING` there.
 1. **Write the catalog entry** in `ingest/curated.py` → `CHECKS`. Cite real RFC
    sections; verify each with `./.venv/bin/python kb.py section 3261 17.1.3`.
 2. **Implement it** in `analyzer/checks/{signalling,routing,media}.py`:
@@ -125,7 +135,9 @@ approval whose citations re-resolve at that moment.
    intervals, counts — not a restatement of the catalog title.
 3. **Add a fixture** in `tests/scenarios.py` that plants the fault, and register it
    in `ALL`. Run `make test` and fix any *other* fixture it now fires on.
-4. **Reload**: `make load`. This also copies the check's code into the knowledge base
+4. **Regenerate the checks pages**: `make docs` (`test_checks_doc_is_current` and
+   `test_candidates_doc_is_current` fail until you do).
+5. **Reload**: `make load`. This also copies the check's code into the knowledge base
    (`check_module`, and the function into its `diagnostic_check` row); `make up` does
    it by itself when the check code changed. The file stays the master: never edit the
    copy in the database. `test_database_copy_gives_identical_findings` runs every

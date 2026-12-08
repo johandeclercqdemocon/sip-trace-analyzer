@@ -1,6 +1,7 @@
 """Importing this package registers every check."""
 from . import (  # noqa: F401
     dialogs,
+    headers,
     identity,
     interworking,
     media,

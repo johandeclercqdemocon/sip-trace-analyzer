@@ -15,6 +15,11 @@
   ./kb.py attr 'rtcp%'             (% matches anything)
   ./kb.py iana rport               search every IANA registry: SIP, SDP, RTP, event packages
   ./kb.py rfcs --area webrtc       the RFC corpus, with why each RFC is in it
+  ./kb.py mining                   how many RFC rules a capture can show, and the reviews of them
+  ./kb.py candidates               every candidate check the reviews produced, and its status
+  ./kb.py candidates --status proposed --tier A
+  ./kb.py candidates SIP-ACK-MISMATCH
+                                   one candidate: why, risks, decision, and its rules verbatim
   ./kb.py run SIP-ACK-MISSING capture.pcap
                                    run checks on a capture, from the logic stored here
   ./kb.py run SDP-DTLS-SETUP-INVALID SDP-DTLS-FINGERPRINT-MISSING capture.pcap -v
@@ -158,7 +163,11 @@ def cmd_headers(cur, args) -> None:
         c = f" ({compact})" if compact else ""
         p = f" {DIM}proxy:{proxy}{RESET}" if proxy else ""
         print(f"    {applies:<18} {header}{c}{p}")
-    print(f"\n{len(rows)} entries for {args.method.upper()}\n")
+    cur.execute("SELECT DISTINCT 'RFC ' || rfc_number || ' §' || section FROM header_usage"
+                " WHERE method = %s AND rfc_number IS NOT NULL ORDER BY 1", (args.method.upper(),))
+    sources = ", ".join(r[0] for r in cur.fetchall())
+    print(f"\n{len(rows)} entries for {args.method.upper()}"
+          f"{f'   {DIM}from the table in {sources}{RESET}' if sources else ''}\n")
 
 
 def cmd_timers(cur, _args) -> None:
@@ -254,6 +263,80 @@ def cmd_rfcs(cur, args) -> None:
     print(f"\n{len(rows)} RFC(s)")
 
 
+def cmd_mining(cur, _args) -> None:
+    cur.execute("SELECT name, description, script, funnel, loaded_at FROM mining_run")
+    for name, desc, script, funnel, loaded in cur.fetchall():
+        print(f"\n{BOLD}{name}{RESET}  {DIM}{script}, computed {loaded:%Y-%m-%d %H:%M}{RESET}")
+        print(wrap(desc))
+        print()
+        for f in funnel:
+            print(f"  {f['remaining']:>7,}  {f['step']}")
+    cur.execute("SELECT id, held_on, requested, scope, outcome, counts FROM review ORDER BY held_on")
+    for rid, held, requested, scope, outcome, counts in cur.fetchall():
+        cur.execute("SELECT status, count(*) FROM check_candidate WHERE review_id = %s"
+                    " GROUP BY 1 ORDER BY 1", (rid,))
+        tally = ", ".join(f"{n} {st}" for st, n in cur.fetchall())
+        print(f"\n{BOLD}Review {rid}{RESET}  {DIM}{held}{RESET}")
+        print(f"  {DIM}asked:{RESET} {requested}")
+        print(f"\n  {BOLD}Read{RESET}\n{wrap(scope, '    ')}")
+        print(f"\n  {BOLD}Outcome{RESET}\n{wrap(outcome, '    ')}")
+        print(f"\n  {BOLD}Counts that day{RESET}")
+        for c in counts:
+            print(f"    {c['remaining']:>7,}  {c['step']}")
+        print(f"\n  {BOLD}Candidates{RESET}  {tally}   {DIM}(./kb.py candidates){RESET}")
+    print()
+
+
+def cmd_candidates(cur, args) -> None:
+    if args.id:
+        cur.execute("SELECT id, kind, tier, status, category, severity, title, catches, rationale,"
+                    " false_positives, check_ids, decided_on, decision, review_id"
+                    " FROM check_candidate WHERE id ILIKE %s", (args.id,))
+        row = cur.fetchone()
+        if not row:
+            sys.exit(f"no such candidate: {args.id}")
+        (cid, kind, tier, status, cat, sev, title, catches, why, fps, checks, decided,
+         decision, review) = row
+        print(f"\n{BOLD}{cid}{RESET}  {DIM}{kind}"
+              f"{' | tier ' + tier if tier else ''} | {status}"
+              f"{' | ' + cat if cat else ''}{' | ' + sev if sev else ''} | review {review}{RESET}")
+        print(wrap(title))
+        print(f"\n  {BOLD}Catches{RESET}\n{wrap(catches, '    ')}")
+        if why:
+            print(f"\n  {BOLD}Why{RESET}\n{wrap(why, '    ')}")
+        if fps:
+            print(f"\n  {BOLD}False positives{RESET}\n{wrap(fps, '    ')}")
+        if checks:
+            print(f"\n  {BOLD}Checks{RESET}  {', '.join(checks)}")
+        if decision:
+            print(f"\n  {BOLD}Decision{RESET} {DIM}{decided or ''}{RESET}\n{wrap(decision, '    ')}")
+        cur.execute("SELECT citation, keyword, text, resolved FROM v_candidate_rule"
+                    " WHERE candidate = %s ORDER BY citation", (cid,))
+        print(f"\n  {BOLD}Rules{RESET}")
+        for citation, kw, text, ok in cur.fetchall():
+            mark = "" if ok else f" {SEV['warning']}(quote not found){RESET}"
+            print(f"    {BOLD}{citation}{RESET} [{kw or '?'}]{mark}")
+            print(wrap(text, "      "))
+        print()
+        return
+    sql = ("SELECT id, kind, tier, status, severity, title FROM check_candidate WHERE TRUE")
+    params: list = []
+    for col in ("status", "tier", "kind"):
+        if getattr(args, col):
+            sql += f" AND {col} = %s"
+            params.append(getattr(args, col))
+    sql += (" ORDER BY array_position(ARRAY['new','fix','excluded'], kind), tier NULLS LAST,"
+            " array_position(ARRAY['critical','major','minor','info'], severity), id")
+    cur.execute(sql, params)
+    rows = cur.fetchall()
+    for cid, kind, tier, status, sev, title in rows:
+        colour = SEV.get(sev or "", "")
+        tag = f"{tier or kind[:3]:<3}"
+        print(f"  {DIM}{tag}{RESET} {status:<11} {colour}{(sev or ''):<6}{RESET} {BOLD}{cid}{RESET}  "
+              f"{DIM}{title}{RESET}")
+    print(f"\n{len(rows)} candidate(s)   {DIM}./kb.py candidates ID for the rules behind one{RESET}\n")
+
+
 def cmd_run(args) -> int:
     """Run the named checks on a trace, from the copy of their code in the database."""
     import analyze
@@ -317,6 +400,16 @@ def main() -> None:
     s.add_argument("--json", action="store_true")
     s.add_argument("--no-colour", action="store_true")
     s.set_defaults(fn=None)
+
+    sub.add_parser("mining", help="the rule funnel and the reviews of it").set_defaults(
+        fn=cmd_mining)
+
+    s = sub.add_parser("candidates", help="candidate checks and the rules behind them")
+    s.add_argument("id", nargs="?")
+    s.add_argument("-s", "--status", choices=["proposed", "accepted", "implemented", "rejected"])
+    s.add_argument("-t", "--tier", choices=["A", "B", "C"])
+    s.add_argument("-k", "--kind", choices=["new", "fix", "excluded"])
+    s.set_defaults(fn=cmd_candidates)
 
     s = sub.add_parser("rfcs", help="list the RFC corpus")
     s.add_argument("-a", "--area")

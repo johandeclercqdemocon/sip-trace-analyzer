@@ -313,10 +313,12 @@ def update_refused(path: pathlib.Path = DATA / "updatemissing.pcap"
     b.sip(0.20, CALLEE, CALLER, response(180, "Ringing", cid,
                                          extra="Allow: INVITE, ACK, BYE, CANCEL\n"))
     b.sip(1.00, CALLER, CALLEE, request("UPDATE", cid, cseq=2, branch="z9hG4bK-upd-1",
+                                        contact=f"<sip:alice@{CALLER}>",
                                         body=sdp(CALLER, CALLER_MEDIA,
                                                  direction="sendonly", version=1)))
     b.sip(1.05, CALLEE, CALLER, response(405, "Method Not Allowed", cid, cseq=2,
-                                         method="UPDATE", branch="z9hG4bK-upd-1"))
+                                         method="UPDATE", branch="z9hG4bK-upd-1",
+                                         extra="Allow: INVITE, ACK, BYE, CANCEL\n"))
     b.sip(1.07, CALLER, CALLEE, request("ACK", cid, cseq=2, branch="z9hG4bK-upd-1"))
     b.sip(2.00, CALLEE, CALLER, response(200, "OK", cid, body=sdp(CALLEE, CALLEE_MEDIA),
                                          contact=f"<sip:bob@{CALLEE}>"))
@@ -553,6 +555,7 @@ def busy_trunk(path: pathlib.Path = DATA / "busytrunk.pcap"
     b.sip(3.5, CALLEE, CALLER, request("NOTIFY", note, cseq=1,
                                        branch="z9hG4bK-not-1", caller=CALLEE,
                                        callee=CALLER, target=f"sip:{CALLER}",
+                                       contact=f"<sip:trunk@{CALLEE}>",
                                        extra="Event: keep-alive\nSubscription-State: active\n"))
     b.sip(3.55, CALLER, CALLEE, response(200, "OK", note, cseq=1, method="NOTIFY",
                                          caller=CALLEE, callee=CALLER,
@@ -863,12 +866,40 @@ def ocom_varied_topologies(path: pathlib.Path = DATA / "ocom-varied.html"
     return write_ocom(path, rows, devices), set()
 
 
+
+def mandatory_headers(path: pathlib.Path = DATA / "mandatoryheaders.pcap"
+                      ) -> tuple[pathlib.Path, set[str]]:
+    """Requests and responses each missing a header field their table marks 'm'.
+
+    A SUBSCRIBE with no Event (RFC 3265 section 7.2) answered by a 200 with no
+    Expires (RFC 3265 section 7.1), and a REFER with no Refer-To (RFC 3515 section
+    2.4.1) refused with a 405 that carries no Allow (RFC 3261 section 21.4.6). One
+    finding per call and direction, so two of each.
+    """
+    b = Builder()
+    sub = "mh-sub-1@example.net"
+    b.sip(0.0, CALLER, CALLEE, request("SUBSCRIBE", sub, cseq=1, ttag="",
+                                       branch="z9hG4bK-mh-sub-1",
+                                       contact=f"<sip:alice@{CALLER}>"))
+    b.sip(0.05, CALLEE, CALLER, response(200, "OK", sub, cseq=1, method="SUBSCRIBE",
+                                         ttag="srv", branch="z9hG4bK-mh-sub-1",
+                                         contact=f"<sip:bob@{CALLEE}>"))
+    ref = "mh-ref-1@example.net"
+    b.sip(1.0, CALLER, CALLEE, request("REFER", ref, cseq=1, ttag="",
+                                       branch="z9hG4bK-mh-ref-1",
+                                       contact=f"<sip:alice@{CALLER}>"))
+    b.sip(1.05, CALLEE, CALLER, response(405, "Method Not Allowed", ref, cseq=1,
+                                         method="REFER", ttag="srv",
+                                         branch="z9hG4bK-mh-ref-1"))
+    return b.write(path), {"SIP-REQUEST-HEADER-MISSING", "SIP-RESPONSE-HEADER-MISSING",
+                           "SIP-NON-INVITE-FAILED"}
+
 ALL = [clean_call, missing_ack, nat_private, codec_mismatch, auth_loop, invite_timeout,
        packet_loss, direction_mismatch, session_timer, text_log, nat_registration,
        mirrored_capture, two_capture_points, busy_trunk, proxied_call,
        silence_suppression, answer_without_contact, reinvite_before_answer,
        update_refused, require_rejected, redirect_ignored, early_media_on_180,
-       rel100_broken, non_invite_failure, no_max_forwards,
+       rel100_broken, non_invite_failure, no_max_forwards, mandatory_headers,
        ocom_export, ocom_bad_media, ocom_varied_topologies]
 
 # The registry, WebRTC, STIR/SHAKEN and Q.850 scenarios live in their own module.

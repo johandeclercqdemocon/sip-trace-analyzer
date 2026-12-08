@@ -15,8 +15,11 @@ import psycopg
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))   # the analyzer package
+import candidates  # noqa: E402
 import curated  # noqa: E402
-from header_tables import parse as parse_header_tables  # noqa: E402
+import mine_rules  # noqa: E402
+
+from analyzer import headertables  # noqa: E402
 
 DSN = os.environ.get("SIPTRACE_DSN",
                      "postgresql://siptrace:siptrace@localhost:55432/siptrace")
@@ -110,19 +113,75 @@ def load_headers(cur, corpus: set[int]) -> None:
 
 
 def load_header_usage(cur) -> None:
-    rows = parse_header_tables((RFC_DIR / "rfc3261.txt").read_text())
-    for r in rows:
-        # Table rows can name headers the IANA CSV spells differently.
+    """Each method's applicability table, from the RFC that defines the method.
+
+    RFC 3261 Tables 2 and 3 for its six methods; RFC 3262, 3265, 3311, 3428, 3903 and
+    6086 for PRACK, SUBSCRIBE, NOTIFY, UPDATE, MESSAGE, PUBLISH and INFO. The same
+    rows drive SIP-REQUEST-HEADER-MISSING and SIP-RESPONSE-HEADER-MISSING.
+    """
+    cur.execute("SELECT lower(name), name FROM header_field")
+    known = dict(cur.fetchall())
+    for u in headertables.all_usage():
+        if headertables.DEFINING.get(u.method) != u.rfc:
+            continue
+        name = known.get(u.header.lower())
+        if name is None:
+            # Table rows can name headers the IANA CSV spells differently.
+            cur.execute("INSERT INTO header_field (name, defining_rfc) VALUES (%s,%s)",
+                        (u.header, f"RFC{u.rfc}"))
+            name = known[u.header.lower()] = u.header
+        section = headertables.TABLE_SECTION.get(u.rfc) or headertables.section_of(u.rfc, u.line)
         cur.execute(
-            "INSERT INTO header_field (name, defining_rfc) VALUES (%s,'RFC3261')"
-            " ON CONFLICT (name) DO NOTHING", (r["header"],)
+            "INSERT INTO header_usage (header, applies_to, method, requirement, proxy_flags,"
+            " rfc_number, section) VALUES (%s,%s,%s,%s,%s,%s,%s)"
+            " ON CONFLICT (header, applies_to, method) DO NOTHING",
+            (name, u.where or "any", u.method, u.requirement, u.proxy or None, u.rfc, section),
         )
-        for abbr, req in r["requirements"].items():
-            cur.execute(
-                "INSERT INTO header_usage (header, applies_to, method, requirement, proxy_flags)"
-                " VALUES (%s,%s,%s,%s,%s) ON CONFLICT (header, applies_to, method) DO NOTHING",
-                (r["header"], r["where"], METHOD_ABBR[abbr], req, r["proxy"]),
-            )
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def load_candidates(cur) -> list[str]:
+    """Copy the rule reviews and candidate checks of ingest/candidates.py.
+
+    Returns problems: a quote that matches no rule in its section, or a candidate
+    naming a check that does not exist.
+    """
+    import json
+    for r in candidates.REVIEWS:
+        cur.execute("INSERT INTO review (id, run_name, held_on, requested, scope, outcome, counts)"
+                    " VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                    (r["id"], r["run_name"], r["held_on"], r["requested"], r["scope"],
+                     r["outcome"], json.dumps(r["counts"])))
+    cur.execute("SELECT id FROM diagnostic_check")
+    checks = {row[0] for row in cur.fetchall()}
+    problems = []
+    for c in candidates.CANDIDATES:
+        cur.execute(
+            "INSERT INTO check_candidate (id, review_id, kind, tier, status, category, severity,"
+            " title, catches, rationale, false_positives, check_ids, decided_on, decision)"
+            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (c["id"], c["review_id"], c["kind"], c["tier"], c["status"], c["category"],
+             c["severity"], c["title"], c["catches"], c["rationale"] or None,
+             c["false_positives"] or None, c["check_ids"], c["decided_on"],
+             c["decision"] or None))
+        wanted = set(c["check_ids"]) if c["status"] == "implemented" or c["kind"] == "fix" else set()
+        problems += [f"candidate: {c['id']} names check {cid}, which does not exist"
+                     for cid in sorted(wanted - checks)]
+        for rfc, section, quote in c["rules"]:
+            cur.execute("SELECT id, text FROM normative_rule WHERE rfc_number = %s"
+                        " AND section = %s ORDER BY id", (rfc, section))
+            rule_id = next((rid for rid, text in cur.fetchall()
+                            if _norm(quote) in _norm(text)), None)
+            if rule_id is None:
+                problems.append(f"candidate: {c['id']} quotes RFC{rfc}#{section} "
+                                f"\"{quote}\", which no rule there contains")
+            cur.execute("INSERT INTO check_candidate_rule (candidate_id, rfc_number, section,"
+                        " quote, rule_id) VALUES (%s,%s,%s,%s,%s)",
+                        (c["id"], rfc, section, quote, rule_id))
+    return problems
 
 
 def load_timers(cur) -> None:
@@ -199,7 +258,7 @@ def validate_citations(cur) -> list[str]:
 
 
 TABLES = ("response_code", "sip_method", "header_field", "header_usage", "timer",
-          "diagnostic_check", "kb_note")
+          "diagnostic_check", "kb_note", "mining_rule", "check_candidate", "check_candidate_rule")
 
 
 def load(cur) -> list[str]:
@@ -211,7 +270,8 @@ def load(cur) -> list[str]:
     rows are replaced.
     """
     cur.execute("TRUNCATE response_code, sip_method, header_field, header_usage,"
-                " timer, diagnostic_check RESTART IDENTITY CASCADE")
+                " timer, diagnostic_check, mining_run, mining_rule, review, check_candidate,"
+                " check_candidate_rule RESTART IDENTITY CASCADE")
     cur.execute("DELETE FROM kb_note WHERE curated")
     cur.execute("SELECT number FROM rfc")
     corpus = {r[0] for r in cur.fetchall()}
@@ -224,7 +284,9 @@ def load(cur) -> list[str]:
     load_header_usage(cur)
     load_timers(cur)
     load_checks(cur)
-    return load_logic(cur) + validate_citations(cur)
+    problems = load_logic(cur) + validate_citations(cur)
+    mine_rules.load(cur)                  # needs header_field and the checks' citations
+    return problems + load_candidates(cur)
 
 
 def main() -> None:
@@ -244,9 +306,17 @@ def main() -> None:
         cur.execute("SELECT count(*) FROM check_module")
         print(f"{'check logic':<18} {with_logic:>5} of {total} checks, "
               f"{cur.fetchone()[0]} modules")
+        cur.execute("SELECT funnel FROM mining_run")
+        funnel = cur.fetchone()[0]
+        cur.execute("SELECT status, count(*) FROM check_candidate GROUP BY 1 ORDER BY 1")
+        print(f"{'rule mining':<18} {funnel[-2]['remaining']:>5} of {funnel[0]['remaining']} "
+              f"required rules a capture can show")
+        print(f"{'candidate checks':<18} " + ", ".join(f"{n} {s}" for s, n in cur.fetchall()))
         logic = [b for b in bad if b.startswith("logic: ")]
-        print(f"\n{len(bad) - len(logic)} unresolved citation(s)")
+        cand = [b for b in bad if b.startswith("candidate: ")]
+        print(f"\n{len(bad) - len(logic) - len(cand)} unresolved citation(s)")
         print(f"{len(logic)} check(s) without code or without a catalog entry")
+        print(f"{len(cand)} candidate problem(s)")
 
 
 if __name__ == "__main__":

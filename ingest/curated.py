@@ -553,6 +553,61 @@ CHECKS: list[tuple] = [
      "Switch that hop to TCP, as required once the message approaches the MTU.",
      ["RFC3261#18.1.1"], "high"),
 
+    ("SIP-REQUEST-HEADER-MISSING", "signalling", "major",
+     "Request without a header field its method makes mandatory",
+     "Depends on the header. Without To, From, Call-ID, CSeq or Via the request cannot be "
+     "matched to a transaction or dialog and is usually dropped or answered 400. Without "
+     "Event a SUBSCRIBE or PUBLISH cannot be routed to an event package; without RAck a "
+     "PRACK acknowledges nothing; without Refer-To a REFER has no target; without Contact "
+     "a dialog-creating or target-refreshing request leaves the peer no remote target.",
+     "Every request is compared with the 'm' (mandatory) rows of its method's header "
+     "applicability table, read from the RFC text itself: RFC 3261 Tables 2 and 3 for "
+     "ACK, BYE, CANCEL, INVITE, OPTIONS and REGISTER, and the tables of RFC 3262 (PRACK), "
+     "RFC 3265 (SUBSCRIBE, NOTIFY), RFC 3311 (UPDATE), RFC 3428 (MESSAGE), RFC 3903 "
+     "(PUBLISH) and RFC 6086 (INFO). On top come MUST sentences no table holds: the six "
+     "header fields of section 8.1.1 for every method, Content-Type with a body, "
+     "Content-Length on a stream transport, and Refer-To and Contact for REFER. 'm*', "
+     "'c' and 'o' rows are not violations. Max-Forwards is left to "
+     "SIP-MAX-FORWARDS-MISSING. One finding per call, listing each kind of request and "
+     "the fields it lacked, with the rule that requires each one.",
+     ["a stack building requests from a template that lacks the extension method's own "
+      "header fields",
+      "an SBC or B2BUA stripping headers it does not know (Event, RAck, Refer-To)",
+      "a hand-written sipp scenario",
+      "header manipulation rules deleting a field they were meant to rewrite"],
+     "Add the field at the sender. `./kb.py headers METHOD` lists what the RFC tables "
+     "require for each method. When a middlebox removes it, find the hop where it "
+     "disappears by comparing both sides of that box in the capture.",
+     ["RFC3261#8.1.1", "RFC3261#20", "RFC3261#20.14", "RFC3261#20.15", "RFC3262#6",
+      "RFC3265#7.1", "RFC3265#7.2", "RFC3311#7", "RFC3428#9", "RFC3903#11.1.1",
+      "RFC6086#6.1", "RFC3515#2", "RFC3515#2.4.1"], "high"),
+
+    ("SIP-RESPONSE-HEADER-MISSING", "signalling", "major",
+     "Response without a header field its status code or method makes mandatory",
+     "The client cannot act on the response the way the status code asks: a 401 or 407 "
+     "without a challenge cannot be answered with credentials, a 405 without Allow, a 420 "
+     "without Unsupported, a 422 without Min-SE or a 423 without Min-Expires gives no "
+     "value to retry with, so the client gives up or retries blindly. A 2xx to SUBSCRIBE "
+     "without Expires or to PUBLISH without SIP-ETag leaves no way to refresh.",
+     "Every response is compared with the 'm' rows of the method's applicability table "
+     "for its status (RFC 3261 Tables 2 and 3 and the extension-method tables), plus the "
+     "MUST sentences that hold for any method: the five fields copied from the request "
+     "(section 8.2.6.2), WWW-Authenticate in 401 (section 22.2), Proxy-Authenticate in "
+     "407 (section 22.3), Allow in 405, Accept in 415, Unsupported in 420, Require in "
+     "421, Min-SE in 422 (RFC 4028), Security-Server in 494 (RFC 3329), Contact in a 2xx "
+     "to REFER, Content-Type with a body and Content-Length on a stream transport. "
+     "Contact in a 2xx to INVITE is left to SIP-2XX-NO-CONTACT.",
+     ["a UAS or registrar answering with a minimal response template",
+      "an SBC or B2BUA regenerating error responses without the fields of the original",
+      "an application server sending a 2xx to SUBSCRIBE or PUBLISH from generic code"],
+     "Add the field at the server that builds the response. If the field is present on "
+     "one side of a B2BUA or SBC and missing on the other, that box is regenerating the "
+     "response and needs to copy it.",
+     ["RFC3261#8.2.6.2", "RFC3261#20", "RFC3261#22.2", "RFC3261#22.3", "RFC3261#21.4.6",
+      "RFC3261#8.2.3", "RFC3261#21.4.15", "RFC3261#21.4.16", "RFC4028#6",
+      "RFC3329#2.3.1", "RFC3261#12.1.1", "RFC3265#7.1", "RFC3903#11.1.1",
+      "RFC6665#3.1.1"], "high"),
+
     ("SIP-MAX-FORWARDS-MISSING", "routing", "minor",
      "Request originated with no Max-Forwards header",
      "Nothing visibly fails. RFC 3261 section 16.3 passes a request with no Max-Forwards "
@@ -751,10 +806,12 @@ CHECKS: list[tuple] = [
     ("SDP-HOLD-INCONSISTENT", "media", "minor",
      "Hold signalled inconsistently (c=0.0.0.0 versus a=sendonly)",
      "Music on hold is missing, or audio does not resume after retrieve.",
-     "A re-INVITE using the legacy c=0.0.0.0 form mixed with direction-attribute hold across the same dialog.",
+     "A re-INVITE using the legacy c=0.0.0.0 form mixed with direction-attribute hold across the same dialog. "
+     "An m= section that uses ICE is not counted: there c=0.0.0.0 is the placeholder JSEP and trickle ICE put "
+     "before candidates exist, and ICE agents may not use it to hold.",
      ["Old UA using RFC 2543 style hold", "B2BUA translating hold badly"],
      "Prefer a=sendonly/a=inactive; keep the same convention for hold and retrieve.",
-     ["RFC3264#8.4", "RFC6337#5.3"], "medium"),
+     ["RFC3264#8.4", "RFC6337#5.3", "RFC8839#4.4.1.1.1", "RFC9429#5.2.1"], "medium"),
 
     ("SDP-VERSION-NOT-INCREMENTED", "media", "minor",
      "SDP changed but the o= version did not increase",
@@ -1143,11 +1200,14 @@ CHECKS: list[tuple] = [
     ("SDP-DTLS-SETUP-INVALID", "webrtc", "major",
      "DTLS roles in offer and answer do not complement each other",
      "No DTLS handshake: both ends wait for the other, or both send ClientHello; no SRTP keys, no audio.",
-     "An answer with a=setup:actpass, or an answer role that does not complement the offer's "
-     "(active with active, passive with passive).",
-     ["gateway echoing the offer's setup value", "B2BUA bridging two DTLS legs without fixing roles"],
-     "The answerer must choose active or passive; actpass belongs only in an offer.",
-     ["RFC4145#4.1", "RFC8842#5.3"], "high"),
+     "An answer with a=setup:actpass, an answer role that does not complement the offer's "
+     "(active with active, passive with passive), or holdconn on either side, which RFC "
+     "8842 section 5.1 forbids for DTLS although RFC 4145 allows it for TCP.",
+     ["gateway echoing the offer's setup value", "B2BUA bridging two DTLS legs without fixing roles",
+      "an SDP stack reusing its TCP setup logic, where holdconn is a valid way to pause"],
+     "The answerer must choose active or passive; actpass belongs only in an offer. Never "
+     "use holdconn with DTLS: hold the media with sendonly or inactive.",
+     ["RFC4145#4.1", "RFC8842#5.1", "RFC8842#5.3"], "high"),
 
     ("SDP-DTLS-FINGERPRINT-MISSING", "webrtc", "critical",
      "DTLS media without a certificate fingerprint",

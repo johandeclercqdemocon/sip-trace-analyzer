@@ -32,6 +32,10 @@ app = FastAPI(title="SIP Trace Analyzer", version="1.0")
 SEVERITY_ORDER = {"critical": 0, "major": 1, "minor": 2, "info": 3}
 
 
+def _has_provenance() -> bool:
+    return bool(db.row("SELECT to_regclass('mining_run') IS NOT NULL AS ok")["ok"])
+
+
 def bootstrap_knowledge_base() -> None:
     """Build or refresh the knowledge base from the corpus shipped in the image.
 
@@ -39,8 +43,9 @@ def bootstrap_knowledge_base() -> None:
     and takes a few seconds. It runs when the database is empty, and also when the
     image carries a different set of RFCs than the database holds or the registries
     were never loaded - which is what an upgrade to a larger corpus looks like.
-    When only the check code changed, the catalog and its logic copy are reloaded
-    (under a second). Re-running the loaders by hand is still supported (`make load`).
+    When only the check code, the candidate list (ingest/candidates.py) or the header
+    tables changed, the catalog, its logic copy and the provenance tables are reloaded
+    (a few seconds). Re-running the loaders by hand is still supported (`make load`).
     """
     rfc_dir = pathlib.Path("/app/rfc")
     on_disk = sorted(int(p.stem.removeprefix("rfc")) for p in rfc_dir.glob("rfc*.txt"))
@@ -58,8 +63,11 @@ def bootstrap_knowledge_base() -> None:
         from analyzer import dblogic
         stored = {r["name"]: r["sha256"] for r in db.rows("SELECT name, sha256 FROM check_module")}
         code = {name: dblogic.sha256(src) for name, src in dblogic.code_modules().items()}
-        if stored != code:
-            print("check code changed; refreshing the catalog and its logic copy…", flush=True)
+        import mine_rules
+        run = db.row("SELECT sources_sha256 FROM mining_run") if _has_provenance() else None
+        if stored != code or run is None or run["sources_sha256"] != mine_rules.sources_sha256(
+                pathlib.Path("/app")):
+            print("check code or check provenance changed; refreshing the catalog…", flush=True)
             load_protocol.main()
         return
 

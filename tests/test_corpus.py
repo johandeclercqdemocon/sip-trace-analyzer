@@ -134,3 +134,23 @@ def test_every_sdp_attribute_has_its_rfcs_in_the_corpus():
                     " WHERE rfc_refs_not_in_corpus <> '{}'")
         gaps = {name: refs for name, refs in cur.fetchall() if name not in excluded}
     assert not gaps, f"SDP attributes citing RFCs outside the corpus: {gaps}"
+
+
+def test_checks_doc_is_current():
+    """docs/checks.md is generated; run `make docs` after changing a check or the catalog."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gen_checks_doc", ROOT / "scripts" / "gen-checks-doc.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    current = (ROOT / "docs" / "checks.md").read_text(encoding="utf-8")
+    assert current == gen.render(), "docs/checks.md is out of date: run make docs"
+
+
+def test_candidates_doc_is_current():
+    """docs/candidates.md is generated; run `make docs` after changing ingest/candidates.py."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gen_checks_doc", ROOT / "scripts" / "gen-checks-doc.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    current = (ROOT / "docs" / "candidates.md").read_text(encoding="utf-8")
+    assert current == gen.render_candidates(), "docs/candidates.md is out of date: run make docs"
