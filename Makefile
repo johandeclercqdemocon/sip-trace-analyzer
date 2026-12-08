@@ -42,6 +42,7 @@ logs:  ## Follow the api logs
 load:  ## Rebuild the knowledge base inside the api container (safe to re-run)
 	docker compose exec -T api python /app/ingest/load_rfcs.py
 	docker compose exec -T api python /app/ingest/load_protocol.py
+	docker compose exec -T api python /app/ingest/load_iana.py
 
 test: .venv  ## Run the analyser test suite
 	$(PY) -m pytest tests/ -q

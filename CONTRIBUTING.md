@@ -28,7 +28,7 @@ make test lint
  analyzer/model.py ────── Call → Transaction → Dialog → SdpExchange
         │                 RTP packets → RtpStream
         ▼
- analyzer/checks/ ─────── 70 checks, each yielding Findings
+ analyzer/checks/ ─────── 71 checks, each yielding Findings
         │
         ▼
  analyzer/report.py ───── joins findings to the knowledge base (severity,
@@ -126,6 +126,20 @@ approval whose citations re-resolve at that moment.
 3. **Add a fixture** in `tests/scenarios.py` that plants the fault, and register it
    in `ALL`. Run `make test` and fix any *other* fixture it now fires on.
 4. **Reload**: `make load`.
+
+## Adding an RFC to the corpus
+
+1. Add it to `ingest/corpus.py` (`CORPUS`, with its area and why it matters when reading
+   a trace) **and** to `RFCS=(...)` in `scripts/fetch-corpus.sh`.
+   `test_corpus_matches_the_fetch_script` fails until both agree.
+2. `make corpus` downloads it; commit the file under `rfc/`.
+3. `make load`, then `make test`. `test_every_table_of_contents_entry_is_parsed` checks
+   that every section the new RFC lists in its own table of contents was parsed, so a
+   citation to it can resolve. If one cannot be, add it to `TOC_EXCEPTIONS` with the reason.
+
+Titles, publication dates and Obsoletes come from the RFC text, never from a list.
+The IANA registries (`iana/*.xml`) are refreshed the same way and loaded by
+`ingest/load_iana.py`; `sdp_attribute` and `rtp_header_extension` are views over them.
 
 ## Adding a knowledge-base column
 

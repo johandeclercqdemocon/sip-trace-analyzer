@@ -4,7 +4,7 @@ A bot that reads SIP traces and tells you what is wrong with them, deterministic
 and with an RFC citation behind every finding.
 
 Two parts: a **knowledge base** distilled from the RFCs into Postgres, and an
-**analyser** that reconstructs calls from a capture and runs 70 checks against them.
+**analyser** that reconstructs calls from a capture and runs 71 checks against them.
 
 No model inference anywhere in the pipeline.
 
@@ -98,22 +98,26 @@ file mixing link layers is reported — that usually means two capture points we
 ./.venv/bin/python kb.py section 3261 17.1.3
 ./.venv/bin/python kb.py headers INVITE
 ./.venv/bin/python kb.py timers
+./.venv/bin/python kb.py attr ice-ufrag          # any SDP attribute: usage, mux category, RFCs
+./.venv/bin/python kb.py iana rport              # every IANA SIP, SDP, RTP and event registry
+./.venv/bin/python kb.py rfcs --area webrtc -v   # the corpus, and why each RFC is in it
 ```
 
 Postgres listens on `localhost:55432` (`siptrace` / `siptrace` / db `siptrace`).
 
 | table | rows | source |
 |---|---|---|
-| `rfc` | 34 | bundled in `rfc/`; refresh with `make corpus` |
-| `rfc_section` | 1 440 | parsed, de-paginated, full-text indexed |
-| `normative_rule` | 3 252 | every RFC 2119 MUST/SHOULD/MAY sentence, tagged by topic |
+| `rfc` | 303 | bundled in `rfc/`; title, date and Obsoletes read from each RFC, area and relevance from `ingest/corpus.py` |
+| `rfc_section` | 11 096 | parsed, de-paginated, full-text indexed; every table-of-contents entry resolves but one (`tests/test_corpus.py`) |
+| `normative_rule` | 18 229 | every RFC 2119 MUST/SHOULD/MAY sentence, tagged by topic |
 | `response_code` | 75 | IANA registry + RFC 3261 §21 verbatim + curated diagnostics |
 | `header_field` | 134 | IANA registry + RFC 3261 §20 summaries |
 | `header_usage` | 390 | RFC 3261 Tables 2 and 3, machine-readable |
 | `sip_method` | 14 | curated behavioural flags |
 | `timer` | 14 | RFC 3261 Table 4 + what each timer causes in a trace |
-| `diagnostic_check` | 70 | the failure catalog, all 70 implemented |
-| `kb_note` | 10 | interop lore that does not fit a single check |
+| `diagnostic_check` | 71 | the failure catalog, all 71 implemented |
+| `kb_note` | 16 | interop lore that does not fit a single check, including the browser SDP no RFC defines |
+| `iana_entry` | 2 010 | the IANA SIP, SDP, RTP and event-package registries as published (`iana/*.xml`) |
 
 ## Web UI
 
@@ -200,7 +204,7 @@ loop from the other side: no check can report a finding the catalog cannot expla
 
 ## What it checks
 
-70 checks across capture quality, signalling, routing, NAT, auth, registration,
+71 checks across capture quality, signalling, routing, NAT, auth, registration,
 timers, SDP and RTP.
 The ones that matter most in practice:
 
@@ -258,12 +262,14 @@ doing.
 docker-compose.yml        db, api and web
 Makefile                  make help lists every target
 db/schema.sql             baseline schema; db/migrations/ for changes after that
-rfc/  iana/               34 RFCs as text, IANA registries as CSV (committed)
+rfc/  iana/               303 RFCs as text, IANA registries as CSV and XML (committed)
 ingest/rfcparse.py        RFC text -> sections + normative rules
 ingest/header_tables.py   RFC 3261 Tables 2/3 -> rows
 ingest/curated.py         the curated diagnostic knowledge
 ingest/load_*.py          loaders + citation validation
-scripts/fetch-corpus.sh   refresh the bundled corpus
+scripts/fetch-corpus.sh   refresh the bundled corpus (make corpus)
+ingest/corpus.py          which RFCs, their area, and why (docs/corpus.md)
+ingest/load_iana.py       IANA registries -> iana_registry, iana_entry
 kb.py                     knowledge base CLI
 analyze.py                trace analysis CLI
 analyzer/message.py       SIP message parsing
@@ -271,7 +277,7 @@ analyzer/sdp.py           SDP parsing
 analyzer/readers.py       pcap and text log readers, format detection
 analyzer/ocom.py          OCOM message-flow HTML export reader
 analyzer/model.py         transactions, dialogs, offer/answer, RTP streams
-analyzer/checks/          the 70 checks
+analyzer/checks/          the 71 checks
 analyzer/report.py        findings joined to the knowledge base
 api/  web/                HTTP API and React UI
 tests/                    builder, scenarios, assertions
