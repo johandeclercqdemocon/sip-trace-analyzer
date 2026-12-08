@@ -126,9 +126,25 @@ CREATE TABLE diagnostic_check (
     root_causes  TEXT[] DEFAULT '{}',
     remediation  TEXT,
     rfc_refs     TEXT[] DEFAULT '{}',       -- e.g. {'3261#17.1.1.3','3261#13.2.2.4'}
-    confidence   TEXT DEFAULT 'high'        -- how safely this can be auto-asserted
+    confidence   TEXT DEFAULT 'high',       -- how safely this can be auto-asserted
+    -- The check's code, copied from analyzer/checks/ at every load (the files are the
+    -- master). analyze.py --from-db and kb.py run execute the copy in check_module.
+    logic_module   TEXT,                    -- check_module.name, e.g. signalling
+    logic_function TEXT,
+    logic_line     INTEGER,                 -- first line in the file
+    logic_source   TEXT                     -- the function itself, for reading
 );
 CREATE INDEX diagnostic_check_cat ON diagnostic_check (category);
+
+-- Every module of analyzer/checks/, as loaded: helpers and constants included, so the
+-- database copy can run on its own. sha256 tells whether it still matches the code.
+CREATE TABLE check_module (
+    name       TEXT PRIMARY KEY,            -- base, signalling, media, webrtc ...
+    path       TEXT NOT NULL,               -- analyzer/checks/<name>.py
+    source     TEXT NOT NULL,
+    sha256     TEXT NOT NULL,
+    loaded_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 -- Free-text notes that don't fit elsewhere (interop lore, vendor quirks).
 -- Two kinds share this table: curated notes, regenerated from ingest/curated.py on

@@ -15,6 +15,9 @@
   ./kb.py attr 'rtcp%'             (% matches anything)
   ./kb.py iana rport               search every IANA registry: SIP, SDP, RTP, event packages
   ./kb.py rfcs --area webrtc       the RFC corpus, with why each RFC is in it
+  ./kb.py run SIP-ACK-MISSING capture.pcap
+                                   run checks on a capture, from the logic stored here
+  ./kb.py run SDP-DTLS-SETUP-INVALID SDP-DTLS-FINGERPRINT-MISSING capture.pcap -v
 """
 from __future__ import annotations
 
@@ -251,6 +254,14 @@ def cmd_rfcs(cur, args) -> None:
     print(f"\n{len(rows)} RFC(s)")
 
 
+def cmd_run(args) -> int:
+    """Run the named checks on a trace, from the copy of their code in the database."""
+    import analyze
+    ids = {i.strip().upper() for i in args.ids}
+    return analyze.analyse(args.trace, only=ids, from_db=True, verbose=args.verbose,
+                           as_json=args.json, colour=not args.no_colour)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -299,12 +310,22 @@ def main() -> None:
     s.add_argument("-n", "--limit", type=int, default=25)
     s.set_defaults(fn=cmd_iana)
 
+    s = sub.add_parser("run", help="run checks on a trace, using the logic in the database")
+    s.add_argument("ids", nargs="+", metavar="CHECK-ID", help="one or more check ids")
+    s.add_argument("trace", help="pcap, pcapng, text log or OCOM export")
+    s.add_argument("-v", "--verbose", action="store_true", help="root causes and fixes")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--no-colour", action="store_true")
+    s.set_defaults(fn=None)
+
     s = sub.add_parser("rfcs", help="list the RFC corpus")
     s.add_argument("-a", "--area")
     s.add_argument("-v", "--verbose", action="store_true", help="say why each RFC is included")
     s.set_defaults(fn=cmd_rfcs)
 
     args = p.parse_args()
+    if args.cmd == "run":                 # opens its own connections, returns an exit code
+        sys.exit(cmd_run(args))
     try:
         conn = psycopg.connect(DSN, connect_timeout=5)
     except psycopg.OperationalError:

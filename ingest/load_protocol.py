@@ -14,6 +14,7 @@ import sys
 import psycopg
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))   # the analyzer package
 import curated  # noqa: E402
 from header_tables import parse as parse_header_tables  # noqa: E402
 
@@ -149,6 +150,33 @@ def load_checks(cur) -> None:
         )
 
 
+def load_logic(cur) -> list[str]:
+    """Copy analyzer/checks/ into check_module, and each check's function into its row.
+
+    Returns problems: a check with code but no catalog entry, or the reverse.
+    """
+    import inspect
+
+    from analyzer import dblogic
+    from analyzer.checks import REGISTRY
+
+    cur.execute("TRUNCATE check_module")
+    for name, source in dblogic.code_modules().items():
+        cur.execute("INSERT INTO check_module (name, path, source, sha256) VALUES (%s,%s,%s,%s)",
+                    (name, f"analyzer/checks/{name}.py", source, dblogic.sha256(source)))
+    problems = []
+    for check_id, fn in REGISTRY.items():
+        lines, first = inspect.getsourcelines(fn)
+        cur.execute("UPDATE diagnostic_check SET logic_module=%s, logic_function=%s,"
+                    " logic_line=%s, logic_source=%s WHERE id=%s",
+                    (fn.__module__.rsplit(".", 1)[-1], fn.__name__, first, "".join(lines), check_id))
+        if cur.rowcount == 0:
+            problems.append(f"logic: {check_id} has code in analyzer/checks/ but no catalog entry")
+    cur.execute("SELECT id FROM diagnostic_check WHERE logic_function IS NULL")
+    problems += [f"logic: {row[0]} has a catalog entry but no code" for row in cur.fetchall()]
+    return problems
+
+
 def validate_citations(cur) -> list[str]:
     """Every 'RFC#####section' reference must resolve to a section we actually hold."""
     cur.execute("SELECT id, rfc_refs FROM diagnostic_check")
@@ -196,7 +224,7 @@ def load(cur) -> list[str]:
     load_header_usage(cur)
     load_timers(cur)
     load_checks(cur)
-    return validate_citations(cur)
+    return load_logic(cur) + validate_citations(cur)
 
 
 def main() -> None:
@@ -211,7 +239,14 @@ def main() -> None:
             print(f"{table:<18} {cur.fetchone()[0]:>5}")
         cur.execute("SELECT count(*) FROM kb_note WHERE NOT curated")
         print(f"{'  of which reviewed':<18} {cur.fetchone()[0]:>5}")
-        print(f"\n{len(bad)} unresolved citation(s)")
+        cur.execute("SELECT count(*), count(logic_source) FROM diagnostic_check")
+        total, with_logic = cur.fetchone()
+        cur.execute("SELECT count(*) FROM check_module")
+        print(f"{'check logic':<18} {with_logic:>5} of {total} checks, "
+              f"{cur.fetchone()[0]} modules")
+        logic = [b for b in bad if b.startswith("logic: ")]
+        print(f"\n{len(bad) - len(logic)} unresolved citation(s)")
+        print(f"{len(logic)} check(s) without code or without a catalog entry")
 
 
 if __name__ == "__main__":
