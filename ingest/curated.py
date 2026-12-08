@@ -1077,4 +1077,37 @@ NOTES: list[tuple] = [
     ("b2bua", "A B2BUA breaks every end-to-end assumption: Call-ID, tags, branches and SDP all change across it. "
      "Correlating the two legs needs a shared identifier such as time proximity, the called number, or a "
      "vendor header - never the Call-ID.", [], "operational"),
+
+    # SDP that browsers send but no RFC or IANA registry defines. A trace that carries
+    # them is not malformed; these notes say what each is and what replaced it.
+    ("webrtc-sdp", "a=msid-semantic: WMS <stream ids> is a session-level line from the drafts that "
+     "preceded RFC 8830. RFC 8830 signals stream membership per media section with a=msid alone, and "
+     "msid-semantic is not in the IANA attribute registry. Browser stacks still send it; neither its "
+     "presence in an offer nor its absence from an answer is a fault.", ["RFC8830#2"],
+     "vendor: pre-RFC 8830 msid drafts"),
+    ("webrtc-sdp", "a=sctpmap:<port> webrtc-datachannel <streams>, with proto DTLS/SCTP, is the data-channel "
+     "syntax from drafts that preceded RFC 8841. The standard form is proto UDP/DTLS/SCTP (or TCP/DTLS/SCTP) "
+     "with fmt webrtc-datachannel, plus a=sctp-port and a=max-message-size. An offer in one syntax answered "
+     "in the other is a real data-channel interop failure, not a cosmetic difference.",
+     ["RFC8841#4.4.2", "RFC8841#5", "RFC8841#6"], "vendor: pre-RFC 8841 sctp-sdp drafts"),
+    ("webrtc-sdp", "a=rtcp-fb:<pt> transport-cc, with an a=extmap for the transport-wide sequence number "
+     "(a draft-holmer-rmcat-transport-wide-cc-extensions URI), is the congestion-control feedback browsers "
+     "actually use. RFC 8888 (rtcp-fb ack ccfb) is the IETF standard for the same job. transport-cc is not "
+     "an IANA rtcp-fb value; a receiver that does not understand it must ignore it.",
+     ["RFC8888#3", "RFC8888#6", "RFC4585#4.2"], "vendor: Google, draft-holmer-rmcat-transport-wide-cc"),
+    ("webrtc-sdp", "a=rtcp-fb:<pt> goog-remb (receiver-estimated maximum bitrate) and the abs-send-time "
+     "header extension (a webrtc.org URI in a=extmap) are older Google congestion-control signals, "
+     "registered nowhere. Unknown rtcp-fb values must be ignored, and an answerer that does not understand "
+     "an extmap URI should leave it out of the answer, so their absence on one side only means that side "
+     "does not use them.", ["RFC4585#4.2", "RFC8285#7"], "vendor: Google"),
+    ("webrtc-sdp", "fmtp parameters starting x-google- (x-google-min-bitrate, -max-bitrate, -start-bitrate "
+     "and others) are Chrome bandwidth hints, not part of any payload-format specification. fmtp carries "
+     "format-specific parameters SDP itself does not interpret; a codec implementation that does not know "
+     "them ignores them.", ["RFC8866#6.15"], "vendor: Google"),
+    ("webrtc-sdp", "a=ice-options:renomination lets the controlling ICE agent nominate a different pair after "
+     "one was already nominated (draft-thatcher-ice-renomination). RFC 8445 has no such step: nomination "
+     "concludes ICE for that component. An ice-options extension is used only when the offer and the answer "
+     "both include it, so a pair changing after nomination is expected only when both sides advertised "
+     "renomination.",
+     ["RFC8445#8.1.1", "RFC8839#5.6"], "vendor: draft-thatcher-ice-renomination"),
 ]

@@ -11,6 +11,10 @@
   ./kb.py timers                   RFC 3261 timer table with what each one causes
   ./kb.py methods
   ./kb.py notes nat
+  ./kb.py attr ice-ufrag           an SDP attribute: usage level, mux category, defining RFCs
+  ./kb.py attr 'rtcp%'             (% matches anything)
+  ./kb.py iana rport               search every IANA registry: SIP, SDP, RTP, event packages
+  ./kb.py rfcs --area webrtc       the RFC corpus, with why each RFC is in it
 """
 from __future__ import annotations
 
@@ -191,6 +195,63 @@ def cmd_notes(cur, args) -> None:
     print()
 
 
+def _refs(rfc_refs, other_refs) -> str:
+    parts = [f"RFC {n}" for n in rfc_refs or []] + list(other_refs or [])
+    return ", ".join(parts) if parts else "no reference"
+
+
+def cmd_attr(cur, args) -> None:
+    pattern = args.name if "%" in args.name else args.name.removeprefix("a=")
+    cur.execute("SELECT name, usage, mux_category, rfc_refs, other_refs, rfc_refs_not_in_corpus"
+                " FROM sdp_attribute WHERE name ILIKE %s ORDER BY lower(name)", (pattern,))
+    rows = cur.fetchall()
+    if not rows:
+        print(f"no SDP attribute matches {args.name!r} in the IANA registry")
+        cur.execute("SELECT topic, note FROM kb_note WHERE note ILIKE %s",
+                    (f"%{args.name.removeprefix('a=')}%",))
+        for topic, note in cur.fetchall():
+            print(f"\n{BOLD}{topic}{RESET}\n{wrap(note)}")
+        return
+    for name, usage, mux, rfcs, other, missing in rows:
+        print(f"\n{BOLD}a={name}{RESET}  {DIM}usage: {usage}  mux: {mux}{RESET}")
+        print(f"  {_refs(rfcs, other)}")
+        if missing:
+            print(f"  {DIM}not in the local corpus: {', '.join(f'RFC {n}' for n in missing)}{RESET}")
+    print()
+
+
+def cmd_iana(cur, args) -> None:
+    cur.execute(
+        "SELECT r.source, r.title, e.value, e.fields, e.rfc_refs, e.other_refs"
+        " FROM iana_entry e JOIN iana_registry r ON r.id = e.registry"
+        " WHERE e.value ILIKE %s OR e.fields::text ILIKE %s"
+        " ORDER BY r.source, r.title, lower(e.value) LIMIT %s",
+        (f"%{args.query}%", f"%{args.query}%", args.limit))
+    for source, title, value, fields, rfcs, other in cur.fetchall():
+        extra = {k: v for k, v in fields.items() if k not in ("name", "value") and v}
+        detail = "  ".join(f"{k}={v}" for k, v in extra.items())
+        print(f"{BOLD}{value}{RESET}  {DIM}{source} / {title}{RESET}")
+        if detail:
+            print(wrap(detail))
+        print(f"  {_refs(rfcs, other)}")
+
+
+def cmd_rfcs(cur, args) -> None:
+    sql = "SELECT number, title, area, published, obsoleted_by, relevance FROM rfc"
+    params: list = []
+    if args.area:
+        sql += " WHERE area = %s"
+        params.append(args.area)
+    cur.execute(sql + " ORDER BY area NULLS LAST, number", params)
+    rows = cur.fetchall()
+    for number, title, area, published, obsoleted_by, relevance in rows:
+        old = f"  {DIM}obsoleted by RFC {obsoleted_by}{RESET}" if obsoleted_by else ""
+        print(f"{BOLD}RFC {number}{RESET}  {title}  {DIM}[{area or '-'}] {published or ''}{RESET}{old}")
+        if args.verbose and relevance:
+            print(wrap(relevance, "      "))
+    print(f"\n{len(rows)} RFC(s)")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -229,6 +290,20 @@ def main() -> None:
     s = sub.add_parser("notes")
     s.add_argument("topic", nargs="?")
     s.set_defaults(fn=cmd_notes)
+
+    s = sub.add_parser("attr", help="look up an SDP attribute in the IANA registry")
+    s.add_argument("name")
+    s.set_defaults(fn=cmd_attr)
+
+    s = sub.add_parser("iana", help="search every IANA registry")
+    s.add_argument("query")
+    s.add_argument("-n", "--limit", type=int, default=25)
+    s.set_defaults(fn=cmd_iana)
+
+    s = sub.add_parser("rfcs", help="list the RFC corpus")
+    s.add_argument("-a", "--area")
+    s.add_argument("-v", "--verbose", action="store_true", help="say why each RFC is included")
+    s.set_defaults(fn=cmd_rfcs)
 
     args = p.parse_args()
     with psycopg.connect(DSN) as conn, conn.cursor() as cur:

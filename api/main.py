@@ -33,24 +33,31 @@ SEVERITY_ORDER = {"critical": 0, "major": 1, "minor": 2, "info": 3}
 
 
 def bootstrap_knowledge_base() -> None:
-    """Build the knowledge base on first start, from the corpus shipped in the image.
+    """Build or refresh the knowledge base from the corpus shipped in the image.
 
     The RFCs and IANA registries are baked into the image, so this needs no network
-    and takes a couple of seconds. Re-running the loaders by hand is still supported
-    (`make load`); this only fires when the database is empty.
+    and takes a few seconds. It runs when the database is empty, and also when the
+    image carries a different set of RFCs than the database holds or the registries
+    were never loaded - which is what an upgrade to a larger corpus looks like.
+    Re-running the loaders by hand is still supported (`make load`).
     """
-    state = db.row("SELECT (SELECT count(*) FROM rfc) AS rfcs,"
-                   " (SELECT count(*) FROM diagnostic_check) AS checks")
-    if state["rfcs"] and state["checks"]:
+    rfc_dir = pathlib.Path("/app/rfc")
+    on_disk = sorted(int(p.stem.removeprefix("rfc")) for p in rfc_dir.glob("rfc*.txt"))
+    state = db.row("SELECT (SELECT array_agg(number ORDER BY number) FROM rfc) AS rfcs,"
+                   " (SELECT count(*) FROM diagnostic_check) AS checks,"
+                   " (SELECT count(*) FROM iana_entry) AS iana")
+    if (state["rfcs"] or []) == on_disk and state["checks"] and state["iana"]:
         return
 
-    print("knowledge base is empty; loading the bundled corpus…", flush=True)
+    print("knowledge base is empty or out of date; loading the bundled corpus…", flush=True)
     sys.path.insert(0, "/app/ingest")
+    import load_iana
     import load_protocol
     import load_rfcs
 
     load_rfcs.main()
     load_protocol.main()
+    load_iana.main()
     print("knowledge base ready", flush=True)
 
 

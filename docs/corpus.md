@@ -1,11 +1,25 @@
-# SIP Trace Analyzer: proposed RFC corpus expansion
+# SIP Trace Analyzer: the RFC corpus
 
-**264 RFCs to add** to the 35 already in `rfc/`, for **299 in total**. Nothing has been added yet: this list is for your review.
+How the corpus was chosen. The list of record is `ingest/corpus.py`, which also gives
+each RFC's area; titles, dates and Obsoletes are read from the RFC files themselves.
+
+**Status (December 2026):** loaded. 303 RFCs: the 35 original ones, 262 from the
+reviewed list below (RFC 6189, ZRTP, was removed at review, so `a=zrtp-hash` is the one
+SDP attribute whose RFC is not in the corpus), and all six optional RFCs, which turned
+out to exist: 9248 (relay user equipment), 9627 (Layer Refresh Request), 9725 (WHIP),
+9796 (Call-Info for Rich Call Data), 9993 (haptics) and 10034 (V3C). The titles in the
+tables below are the shortened ones used at review; `kb.py rfcs` shows the real ones.
+
+---
+
+## The review list
+
+**263 RFCs added** to the original 35 (264 proposed; RFC 6189 removed at review).
 
 | Part | New RFCs |
 |---|---|
 | SIP (groups A–J): with the existing SIP RFCs, this is the top ~170 | 140 |
-| SDP, RTP and media keying (groups K–M) | 66 |
+| SDP, RTP and media keying (groups K–M) | 65 |
 | ICE and WebRTC (groups N and P) | 44 |
 | Other protocols that define SDP attributes (group O) | 14 |
 
@@ -15,7 +29,6 @@
 - **SDP:** every RFC referenced by the IANA SDP attribute-name registry, so every registered attribute has its defining document, plus the bandwidth, proto, group-semantics, rtcp-fb, ack/nack, ssrc-group, key-management, codec-control and capability-negotiation registries.
 - **WebRTC:** the RFC 8825–8873 series, the codec and requirements RFCs (7741, 7742, 7874, 7875), STUN/TURN and their URI schemes, consent freshness, DTLS, the RTP header extensions WebRTC uses, and JSEP (RFC 9429, which replaced 8829).
 
-Titles here are from my own knowledge. The loader will take each title from the RFC text itself.
 
 ## Already in the corpus (unchanged)
 
@@ -279,7 +292,7 @@ Titles here are from my own knowledge. The loader will take each title from the 
 | 8861 | Grouping RTCP Reception Statistics and Other Feedback | rtcp-rgrp |
 | 8888 | RTCP Feedback for Congestion Control | ack ccfb |
 
-## SRTP and media keying — 8
+## SRTP and media keying — 7
 
 | RFC | Title | Why it matters for traces |
 |---|---|---|
@@ -330,7 +343,7 @@ Titles here are from my own knowledge. The loader will take each title from the 
 | 7195 | SDP Extension for Setting Audio and Video Media Streams over Circuit-Switched Bearers | cs-correlation |
 | 7825 | A NAT Traversal Mechanism for Media Controlled by RTSP | rtsp-ice-d-m |
 | 7826 | Real-Time Streaming Protocol Version 2.0 | mtag, range |
-| 8856 | The Binary Floor Control Protocol (BFCP) | floorctrl, confid, userid |
+| 8856 | SDP Format for Binary Floor Control Protocol (BFCP) Streams | floorctrl, confid, userid |
 
 ## WebRTC (overview, transports, RTP usage, security, codecs) — 28
 
@@ -429,11 +442,4 @@ Some registered attributes are defined only by 3GPP (`tra-*`, `3gpp_*`, `visited
 | 4354, 3910, 5875, 6795, 8147, 8148 | PoC, SPIRITS, XCAP diff, session-spec policy, eCall: very narrow event and info packages |
 | 4660, 5478, 6401, 7106, 7134, 7135, 8101 | Resource-Priority namespaces and other niche registry entries |
 | 8845–8850, 8855, 8857, 7850, 8286, 6466 | CLUE telepresence, the BFCP protocol itself, a few proto and group registrations: low value for SIP traces (say if you want them) |
-| 9993, 10034, 9627, 9796, 9248 | cited in the IANA registries as I read them, but I couldn't confirm the number or title. I'll check each against the RFC index when fetching and add the ones that exist |
 
-## Practical notes before loading
-
-- **Downloading:** my workspace can't reach rfc-editor.org or iana.org. The download has to run on your computer: `make corpus` with the extended list, or I run it there through the Claude desktop app.
-- **Parser check:** RFCs from about 8650 onwards are generated from the v3 XML format, and their plain-text layout differs from the older ones. `ingest/rfcparse.py` was built on the older layout, so I'd test section and rule extraction on a sample of new RFCs first.
-- **Size:** roughly 8–9× today's corpus, so on the order of 12,000 sections and 30,000 normative rules. That's still small for Postgres, and the reload should still take well under a minute.
-- **Citations:** nothing in the checks changes. New RFCs just mean more sections a check or note can cite.

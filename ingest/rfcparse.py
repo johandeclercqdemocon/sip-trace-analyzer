@@ -12,6 +12,13 @@ HEADER = re.compile(r"^RFC \d+\s{2,}.*\d{4}\s*$")
 # "17.1.1.2 Formal Description" or "A Table of Timer Values", always at column 0.
 SECTION = re.compile(r"^(\d+(?:\.\d+)*)\.?\s+(\S.*?)\s*$")
 APPENDIX = re.compile(r"^([A-Z](?:\.\d+)*)\.?\s+(\S.{3,}?)\s*$")
+# "Appendix A.  Examples": how RFCs title a top-level appendix (sub-appendices are "A.1.").
+APPENDIX_WORD = re.compile(r"^Appendix ([A-Z](?:\.\d+)*)\.?\s+(\S.*?)\s*$")
+# Unnumbered back matter. It ends the section before it, and is not a section itself:
+# without this, authors' addresses and copyright text land in the last appendix.
+BACK_MATTER = re.compile(r"^(Acknowledge?ments?|Contributors|Authors?'? Address(es)?|"
+                         r"Full Copyright Statement|Intellectual Property( Statement)?|"
+                         r"Editors?'? Address(es)?|Index)\s*$")
 
 KEYWORDS = [
     "MUST NOT", "SHALL NOT", "SHOULD NOT", "NOT RECOMMENDED",
@@ -89,17 +96,52 @@ def depaginate(raw: str) -> list[tuple[int, str]]:
     return out
 
 
+_MONTH_YEAR = re.compile(r"(January|February|March|April|May|June|July|August|September|"
+                         r"October|November|December)\s+\d{4}$")
+
+
 def rfc_title(raw: str) -> str:
-    """Title block sits between the header block and the 'Status of this Memo'."""
-    lines = [line.strip() for line in raw.splitlines()[:40]]
-    skip = (r"^(Network Working Group|Request for Comments|Category|Updates|"
-            r"Obsoletes|Internet Engineering|[A-Z]\. \w+|\w+ \d{4}$)")
-    cand = [line for line in lines if line and not re.match(skip, line)]
-    # The title is the first centred line that isn't authorship metadata.
-    for line in cand:
-        if len(line) > 8 and not re.match(r"^[A-Z][a-z]+(, )?", line[:12]) or ":" in line:
-            return line
-    return cand[0] if cand else "unknown"
+    """The title: the first centred block of lines after the header block.
+
+    Every RFC opens with a two-column header (stream, number, category, authors,
+    date), then the centred title, then "Abstract" or "Status of This Memo". Some
+    headers contain a blank line of their own, so a block that ends in a date or
+    sits in the right-hand column is still header, not title.
+    """
+    lines = raw.replace("\f", "").replace("﻿", "").splitlines()[:150]
+    blocks, cur = [], []
+    for line in lines:
+        if line.strip():
+            cur.append(line.rstrip())
+        elif cur:
+            blocks.append(cur)
+            cur = []
+    for block in blocks[1:]:                      # blocks[0] is the header itself
+        text = " ".join(b.strip() for b in block)
+        if re.match(r"(Abstract|Status of [Tt]his Memo|Copyright Notice)\b", text):
+            return ""
+        right_column = all(len(b) - len(b.lstrip()) > 35 for b in block)
+        if right_column or _MONTH_YEAR.search(block[-1].strip()):
+            continue
+        return re.sub(r"\s+", " ", text).strip()
+    return ""
+
+
+def rfc_header(raw: str) -> dict:
+    """Publication month and the Obsoletes/Updates lists from the header block."""
+    head = "\n".join(raw.replace("\f", "").splitlines()[:40])
+
+    def numbers(label: str) -> list[int]:
+        m = re.search(rf"^{label}:\s*([\d, ]+(?:\n\s+[\d, ]+)*)", head, re.M)
+        return [int(n) for n in re.findall(r"\d+", m.group(1))] if m else []
+
+    date = _MONTH_YEAR.search(head)
+    for line in head.splitlines():
+        if (m := _MONTH_YEAR.search(line.strip())):
+            date = m
+            break
+    return {"published": date.group(0) if date else None,
+            "obsoletes": numbers("Obsoletes"), "updates": numbers("Updates")}
 
 
 def find_toc_end(lines: list[tuple[int, str]]) -> int:
@@ -122,7 +164,13 @@ def parse_sections(raw: str) -> list[Section]:
 
     for idx in range(start_idx, len(lines)):
         lineno, line = lines[idx]
-        m = SECTION.match(line) or APPENDIX.match(line)
+        if BACK_MATTER.match(line):
+            if cur:
+                cur.end_line = lineno - 1
+                sections.append(cur)
+                cur = None
+            continue
+        m = SECTION.match(line) or APPENDIX_WORD.match(line) or APPENDIX.match(line)
         is_heading = False
         if m and not line.startswith(" "):
             num, title = m.group(1), m.group(2)
@@ -142,7 +190,9 @@ def parse_sections(raw: str) -> list[Section]:
     if cur:
         cur.end_line = lines[-1][0] if lines else cur.start_line
         sections.append(cur)
-    return [s for s in sections if s.body.strip()]
+    # A heading followed directly by its first subsection has no body of its own, but
+    # it is still a section: "RFC3311#5" must resolve, and kb.py section must find it.
+    return sections
 
 
 def paragraphs(body: str) -> list[str]:
