@@ -1,3 +1,6 @@
+# The 'api' container: the FastAPI app, the analyser, and the loaders that build the
+# knowledge base from rfc/ and iana/ on first start. Python packages come from
+# api/requirements.txt. Rebuilt by make up whenever these folders change.
 FROM python:3.12-slim
 
 WORKDIR /app

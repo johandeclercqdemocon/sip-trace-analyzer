@@ -183,13 +183,17 @@ changing one, run `make up`.
 | `SIPTRACE_WEB_PORT` | `8080` | Port of the web page. Change it if 8080 is taken. |
 | `SIPTRACE_WEB_BIND` | `127.0.0.1` | Who can open the web page. See *Who can reach it* below. |
 | `SIPTRACE_DB_PORT` | `55432` | Port of the database on this computer. |
-| `SIPTRACE_MAX_UPLOAD_MB` | `200` | Largest capture you can upload. Above 200 also raise `client_max_body_size` in `web/nginx.conf`. |
+| `SIPTRACE_MAX_UPLOAD_MB` | `200` | Largest capture you can upload, in MB. |
 | `ANTHROPIC_API_KEY` | *(empty)* | Turns on the Consult button. |
 | `SIPTRACE_CONSULT_MODEL` | `claude-opus-5` | Model Consult uses. |
 | `SIPTRACE_CONSULT_EFFORT` | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. |
+| `SIPTRACE_CONSULT_MAX_TOKENS` | `16000` | Longest answer a consult may return. |
 
 The command-line tools read `SIPTRACE_DB_PORT` from `.env` themselves. To point them
 at a different database altogether, set `SIPTRACE_DSN`.
+
+Every configuration file in the project, what it controls and whether to touch it:
+**[docs/configuration.md](docs/configuration.md)**.
 
 ---
 
@@ -252,7 +256,7 @@ Start with `make doctor`. If that says "Nothing to fix", find your symptom here.
 | The page does not open at all | Is it running? `make ps`. Using another port? Open `http://localhost:<your port>`. |
 | A colleague cannot open the page | By design: see *Who can reach it*. |
 | Sidebar: "knowledge base unreachable" | Wait ten seconds and refresh. Still there: `make logs`. |
-| Upload: "file exceeds 200 MB" | Raise `SIPTRACE_MAX_UPLOAD_MB` in `.env` and `client_max_body_size` in `web/nginx.conf`, then `make up`. |
+| Upload: "file exceeds 200 MB" or "413 Request Entity Too Large" | Raise `SIPTRACE_MAX_UPLOAD_MB` in `.env`, then `make up`. |
 | Upload: "could not analyse that file" or "no SIP messages found" | The file holds no SIP the analyser can read. SIP over TLS cannot be read without decryption keys. Check a pcap with `tshark -r file.pcap -Y sip \| head`. |
 | CLI: "The knowledge base is not reachable" | The tools need the running database: `make up`. |
 | CLI: `./.venv/bin/python: No such file` | Run `make dev` (or `make samples`) once. |

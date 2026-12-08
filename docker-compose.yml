@@ -1,3 +1,8 @@
+# The three containers and how they connect: db (Postgres), api (FastAPI, port 8000
+# inside the network only) and web (nginx, the only one you open in a browser).
+# Every ${NAME:-default} comes from .env when it is set there; change settings in
+# .env, not here. After any change: make up. Reference: docs/configuration.md
+
 services:
   db:
     image: postgres:17-alpine
@@ -33,6 +38,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       SIPTRACE_CONSULT_MODEL: ${SIPTRACE_CONSULT_MODEL:-claude-opus-5}
       SIPTRACE_CONSULT_EFFORT: ${SIPTRACE_CONSULT_EFFORT:-medium}
+      SIPTRACE_CONSULT_MAX_TOKENS: ${SIPTRACE_CONSULT_MAX_TOKENS:-16000}
       SIPTRACE_MAX_UPLOAD_MB: ${SIPTRACE_MAX_UPLOAD_MB:-200}
     volumes:
       - siptrace-uploads:/data/uploads
@@ -55,6 +61,9 @@ services:
     # To let other machines reach it, set SIPTRACE_WEB_BIND=0.0.0.0 in .env - knowingly.
     ports:
       - "${SIPTRACE_WEB_BIND:-127.0.0.1}:${SIPTRACE_WEB_PORT:-8080}:80"
+    environment:
+      # Fills client_max_body_size in web/nginx.conf, so one setting covers both limits.
+      SIPTRACE_MAX_UPLOAD_MB: ${SIPTRACE_MAX_UPLOAD_MB:-200}
     depends_on:
       - api
 

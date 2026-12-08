@@ -39,6 +39,13 @@ faults to `tests/data/`. Try `tests/data/missing_ack.pcap` first.
 **Something wrong? Run `make doctor`.** It checks Docker, the ports and the files,
 and tells you what to fix.
 
+| Read | For |
+|---|---|
+| [INSTALL.md](INSTALL.md) | installing, updating, settings, troubleshooting |
+| [docs/configuration.md](docs/configuration.md) | every configuration file, and which ones to leave alone |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | how the code works, adding checks and RFCs |
+| [docs/corpus.md](docs/corpus.md) | which RFCs are in the knowledge base, and why |
+
 ---
 
 ## Reading a finding

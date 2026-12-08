@@ -1,3 +1,6 @@
+# Kept out of the images Docker builds: local environments, caches, tests and docs.
+# .env is excluded on purpose - secrets reach the containers as environment
+# variables from docker-compose.yml, never as a file baked into an image.
 .git
 .venv
 .pytest_cache
