@@ -69,17 +69,12 @@ def reinvite_in_early_dialog(ctx: Context) -> Iterable[Finding]:
         for i, later in enumerate(invites):
             req = later.request
             if req is None or not req.to.tag:
-                continue  # the dialog-forming INVITE itself
+                continue                        # the dialog-forming INVITE itself
             # Confirmed already: a 2xx to an INVITE with this dialog's tag came first.
             tags = {req.from_.tag, req.to.tag}
-            if any(
-                r.status
-                and 200 <= r.status < 300
-                and r.method == "INVITE"
-                and r.to.tag in tags
-                and r.timestamp <= req.timestamp
-                for r in call.messages
-            ):
+            if any(r.status and 200 <= r.status < 300 and r.method == "INVITE"
+                   and r.to.tag in tags and r.timestamp <= req.timestamp
+                   for r in call.messages):
                 continue
             for earlier in invites[:i]:
                 first = earlier.request
@@ -185,13 +180,10 @@ def _rseq_steps(call, seq: list) -> Iterable[Finding]:
         if b - a == 1:
             continue
         yield finding(
-            "SIP-RSEQ-NOT-SEQUENTIAL",
-            call,
+            "SIP-RSEQ-NOT-SEQUENTIAL", call,
             f"RSeq went from {a} to {b} on the same INVITE, a step of {b - a}; the UAC "
             f"will not acknowledge a response it believes it has not seen the "
-            f"predecessor of",
-            *[r for r, n in seq if n in (a, b)][:2],
-        )
+            f"predecessor of", *[r for r, n in seq if n in (a, b)][:2])
         break
 
 
@@ -204,10 +196,9 @@ def rseq_not_sequential(ctx: Context) -> Iterable[Finding]:
             # several on one branch, told apart by the To tag.
             by_tag: dict[str, list] = {}
             for r in txn.responses:
-                if _is_reliable(r) and (r.get("rseq") or "").strip().isdigit():
-                    by_tag.setdefault(r.to.tag or "", []).append(
-                        (r, int(r.get("rseq").strip()))
-                    )
+                rseq = (r.get("rseq") or "").strip()
+                if _is_reliable(r) and rseq.isdigit():
+                    by_tag.setdefault(r.to.tag or "", []).append((r, int(rseq)))
             for seq in by_tag.values():
                 yield from _rseq_steps(call, seq)
 
@@ -261,17 +252,10 @@ def require_unsupported(ctx: Context) -> Iterable[Finding]:
             if bad is None:
                 continue
             req = txn.request
-            required = sorted(
-                {
-                    t.strip()
-                    for h in (req.all("require") if req else [])
-                    for t in h.split(",")
-                    if t.strip()
-                }
-            )
-            unsupported = sorted(
-                {t.strip() for h in bad.all("unsupported") for t in h.split(",") if t.strip()}
-            )
+            required = sorted({t.strip() for h in (req.all("require") if req else [])
+                               for t in h.split(",") if t.strip()})
+            unsupported = sorted({t.strip() for h in bad.all("unsupported")
+                                  for t in h.split(",") if t.strip()})
             if unsupported and {t.lower() for t in unsupported} <= {"100rel"}:
                 continue  # SIP-100REL-UNSUPPORTED reports exactly this
             names = ", ".join(unsupported or required) or "an unnamed extension"

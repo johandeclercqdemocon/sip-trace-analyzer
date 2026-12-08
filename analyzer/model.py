@@ -373,9 +373,8 @@ def build(trace: Trace) -> tuple[list[Call], list[RtpStream]]:
         key = _transaction_key(m)
         txn = txns.get(key)
         if txn is None:
-            txn = Transaction(
-                branch=m.branch or "", method=key[-2] if key[0] == "l" else key[3], key=key
-            )
+            txn = Transaction(branch=m.branch or "", method=key[-2] if key[0] == "l" else key[3],
+                              key=key)
             txns[key] = txn
             call.transactions.append(txn)
         if m.is_request:
@@ -457,19 +456,11 @@ def _build_dialogs(call: Call) -> None:
         # Of the INVITEs that could have formed it (a challenged INVITE and its
         # credentialed retry share the From tag), prefer the one answered 2xx with
         # this dialog's To tag, then one with any response carrying that tag.
-        cands = [
-            t
-            for t in call.invite_transactions
-            if t.request is not None
-            and not t.request.to.tag
-            and t.request.leg == d.leg
-            and t.request.from_.tag in d.tags
-        ]
-        inv = (
-            min(cands, key=lambda t, tags=d.tags: _forming_rank(t, tags)).request
-            if cands
-            else None
-        )
+        cands = [t for t in call.invite_transactions
+                 if t.request is not None and not t.request.to.tag
+                 and t.request.leg == d.leg and t.request.from_.tag in d.tags]
+        inv = (min(cands, key=lambda t, tags=d.tags: _forming_rank(t, tags)).request
+               if cands else None)
         if inv is None:
             inv = next((m for m in d.messages if m.is_request and m.method == "INVITE"), None)
         if inv is not None:

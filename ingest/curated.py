@@ -449,7 +449,8 @@ CHECKS: list[tuple] = [
     ("SIP-CANCEL-RACE", "signalling", "major",
      "CANCEL raced a 200 OK",
      "CANCEL is sent but the call still connects, or a 481 answers the CANCEL.",
-     "A CANCEL sent after a 2xx for the same INVITE transaction, or a CANCEL answered 481.",
+     "A CANCEL sent after a 2xx for the same INVITE transaction, or a CANCEL answered "
+     "481; one finding per CANCEL, retransmissions aside.",
      ["Caller hung up in the same instant the callee answered"],
      "Once a 2xx exists the CANCEL is ineffective; the UAC must ACK and then send BYE.",
      ["RFC3261#9.1", "RFC3261#15"], "high"),
@@ -457,7 +458,8 @@ CHECKS: list[tuple] = [
     ("SIP-NON-2XX-NOT-ACKED", "signalling", "major",
      "Non-2xx final response not acknowledged",
      "The UAS retransmits a 4xx/5xx/6xx final response.",
-     "A non-2xx final with no ACK carrying the same branch, or repeated finals.",
+     "A non-2xx final with no ACK carrying the same branch, or repeated finals, unless "
+     "the capture ends within a second of the final.",
      ["Transaction layer bug at the UAC", "ACK lost hop-by-hop"],
      "Non-2xx finals are ACKed hop-by-hop by the transaction layer, using the same branch as the INVITE.",
      ["RFC3261#17.1.1.3", "RFC3261#17.2.1"], "high"),
@@ -555,8 +557,8 @@ CHECKS: list[tuple] = [
      ["RFC3581#4"], "high"),
 
     ("SIP-UDP-OVERSIZE", "transport", "major",
-     "SIP message over UDP close to or above the path MTU",
-     "The message is fragmented and often dropped, producing retransmissions and 513.",
+     "SIP request over UDP close to or above the path MTU",
+     "The request is fragmented and often dropped, producing retransmissions and 513.",
      "A UDP-carried SIP request at or above 1300 bytes (RFC 3261 section 18.1.1 binds "
      "requests; a response follows its request's transport).",
      ["Large SDP with many codecs or ICE candidates", "long header stacks after several hops"],
@@ -603,10 +605,12 @@ CHECKS: list[tuple] = [
      "for its status (RFC 3261 Tables 2 and 3 and the extension-method tables), plus the "
      "MUST sentences that hold for any method: the five fields copied from the request "
      "(section 8.2.6.2), WWW-Authenticate in 401 (section 22.2), Proxy-Authenticate in "
-     "407 (section 22.3), Allow in 405, Accept in 415, Unsupported in 420, Require in "
-     "421, Min-SE in 422 (RFC 4028), Security-Server in 494 (RFC 3329), Contact in a 2xx "
-     "to REFER, Content-Type with a body and Content-Length on a stream transport. "
-     "Contact in a 2xx to INVITE is left to SIP-2XX-NO-CONTACT.",
+     "407 (section 22.3), Allow in 405, Accept in 415 (unless it refuses an encoding or "
+     "language and lists Accept-Encoding or Accept-Language instead), Unsupported in 420, "
+     "Require in 421, Min-SE in 422 (RFC 4028), Security-Server in 494 (RFC 3329), "
+     "Contact in a 2xx to an out-of-dialog REFER, Content-Type with a body and "
+     "Content-Length on a stream transport. Contact in a 2xx to INVITE is left to "
+     "SIP-2XX-NO-CONTACT.",
      ["a UAS or registrar answering with a minimal response template",
       "an SBC or B2BUA regenerating error responses without the fields of the original",
       "an application server sending a 2xx to SUBSCRIBE or PUBLISH from generic code"],
@@ -664,7 +668,8 @@ CHECKS: list[tuple] = [
     # --- authentication ------------------------------------------------------
     ("SIP-AUTH-LOOP", "auth", "major",
      "Repeated authentication challenges for the same request",
-     "401 or 407 is issued more than once for the same Call-ID and the request never succeeds.",
+     "The same realm challenges a request again after credentials were sent, and the "
+     "request usually never succeeds.",
      "The same realm challenging the same method in two or more transactions of one "
      "Call-ID, stale=true challenges aside. A retransmitted 401/407 or the same challenge "
      "on two hops counts once; two realms (two proxies) each challenging once is not a "
@@ -680,7 +685,8 @@ CHECKS: list[tuple] = [
     ("SIP-AUTH-WRONG-HEADER", "auth", "major",
      "Credentials returned in the wrong authorization header",
      "Authentication never succeeds even though the password is right.",
-     "A 407 answered with Authorization, or a 401 answered with Proxy-Authorization.",
+     "A 407 answered with Authorization, or a 401 answered with Proxy-Authorization; a "
+     "retransmitted challenge counts once.",
      ["UA does not distinguish proxy challenges from endpoint challenges"],
      "A 401 is answered with Authorization; a 407 is answered with Proxy-Authorization.",
      ["RFC3261#22.2", "RFC3261#22.3"], "high"),
@@ -688,7 +694,7 @@ CHECKS: list[tuple] = [
     ("SIP-IN-DIALOG-481", "signalling", "major",
      "In-dialog request rejected with 481",
      "A BYE, re-INVITE or UPDATE is answered 481 Call/Transaction Does Not Exist.",
-     "A 481 response to any in-dialog request.",
+     "A 481 response to any in-dialog request; a retransmitted 481 counts once.",
      ["Peer already tore the dialog down", "wrong To/From tag on the request",
       "dialog state lost on a restarted or failed-over server",
       "Route set wrong, so the request reached an element that never had the dialog"],
@@ -730,7 +736,8 @@ CHECKS: list[tuple] = [
     ("SIP-AUTH-STALE-NONCE", "auth", "minor",
      "Challenge with stale=true",
      "An otherwise valid request is challenged again because the nonce aged out.",
-     "A 401/407 whose WWW-Authenticate or Proxy-Authenticate carries stale=true.",
+     "A 401/407 whose WWW-Authenticate or Proxy-Authenticate carries stale=true; a "
+     "retransmitted challenge counts once.",
      ["Nonce lifetime shorter than the client's retry interval", "clock skew"],
      "The client should retry with a fresh nonce and the same credentials - this is not a password failure.",
      ["RFC3261#22.2"], "high"),
@@ -757,13 +764,16 @@ CHECKS: list[tuple] = [
 
     ("SIP-REGISTER-FLAPPING", "registration", "minor",
      "Registration re-established far more often than the granted expiry",
-     "Frequent REGISTER traffic with changing Call-IDs.",
+     "One device's registrations succeed far more often than the expiry it was granted, "
+     "each with a new Call-ID.",
      "Successful registrations (one per REGISTER transaction answered 2xx) of one contact "
      "for one address-of-record, at a typical interval below a third of the expiry the 2xx "
      "granted, with a new Call-ID each time. Challenges before a credentialed REGISTER are "
      "not counted, and each contact is its own series.",
      ["Client restarting", "network path flapping", "registrar dropping bindings early"],
-     "Compare the granted Expires with the observed refresh interval.",
+     "Compare the expiry the 2xx granted (the Contact's expires parameter, else Expires) "
+     "with the observed refresh interval. A new Call-ID every time points at a client "
+     "restarting or losing its registration state.",
      ["RFC3261#10.2.4"], "medium"),
 
     # --- offer / answer ------------------------------------------------------
@@ -789,7 +799,8 @@ CHECKS: list[tuple] = [
     ("SDP-CODEC-MISMATCH", "media", "major",
      "No codec in common between offer and answer",
      "The call is rejected with 488 Not Acceptable Here, or 606.",
-     "A 488/606 to an INVITE, or an answer whose m= line shares no payload type with the offer.",
+     "A 488/606 to an INVITE, or an answer whose m= line shares no payload type with the "
+     "offer. A 488 relayed back hop by hop through a proxy or SBC is one finding.",
      ["Disjoint codec lists", "transcoding disabled on the SBC",
       "peer expects G.729 while only G.711 is offered"],
      "Align the codec lists or enable transcoding. Compare the m= payload lists and a=rtpmap of both sides.",
@@ -811,7 +822,8 @@ CHECKS: list[tuple] = [
      "3264 section 6.1: sendonly is answered recvonly or inactive, recvonly sendonly or "
      "inactive, inactive inactive).",
      ["Hold implemented inconsistently", "B2BUA rewriting direction attributes"],
-     "sendonly must be answered with recvonly, recvonly with sendonly, sendrecv with sendrecv or a subset.",
+     "sendonly must be answered with recvonly or inactive, recvonly with sendonly or "
+     "inactive, inactive with inactive, sendrecv with any of the four.",
      ["RFC3264#6.1", "RFC8866#6.7"], "high"),
 
     ("SDP-PRIVATE-MEDIA-ADDRESS", "nat", "critical",
@@ -858,8 +870,10 @@ CHECKS: list[tuple] = [
      "telephone-event offered but absent from the answer. Different payload numbers on the "
      "two sides are not reported: each end sends with the number the other declared.",
      ["One side sends RFC 4733 while the other expects INFO or inband",
-      "payload type renumbered by an SBC without rewriting the RTP"],
-     "Ensure telephone-event is negotiated symmetrically, and that the payload number used in RTP matches the answer.",
+      "a gateway or SBC dropping telephone-event from the answer"],
+     "Answer with telephone-event when it was offered, or agree on INFO or inband DTMF on "
+     "both legs. The payload numbers may differ: each side sends with the number the "
+     "other declared (RFC 3264 section 6.1).",
      ["RFC4733#2.4", "RFC3264#6.1"], "high"),
 
     ("SDP-MULTIPLE-STREAMS-REORDERED", "media", "major",
@@ -874,7 +888,8 @@ CHECKS: list[tuple] = [
     ("SIP-PRACK-MISSING", "signalling", "major",
      "Reliable provisional response never PRACKed",
      "A 18x with Require: 100rel is retransmitted repeatedly.",
-     "A provisional carrying Require: 100rel and RSeq, with no PRACK whose RAck matches.",
+     "A provisional carrying Require: 100rel and RSeq, with no PRACK whose RAck matches; "
+     "once per provisional, not per retransmission of it.",
      ["Peer does not support 100rel but did not reject it", "PRACK lost", "RAck mismatch"],
      "The UAC must PRACK a reliable provisional; the UAS retransmits it with exponential backoff until it does.",
      ["RFC3262#3", "RFC3262#4"], "high"),
@@ -891,7 +906,9 @@ CHECKS: list[tuple] = [
     ("SIP-SESSION-TIMER-422-LOOP", "timer", "major",
      "Session-Expires below the peer's Min-SE, repeatedly",
      "The INVITE is rejected with 422 more than once.",
-     "Two or more 422 responses in one Call-ID, or a retry whose Session-Expires is still below the advertised Min-SE.",
+     "422 responses to two or more INVITE transactions in one Call-ID (a retransmitted "
+     "422 counts once), or a retry (a new transaction) whose Session-Expires is still "
+     "below the advertised Min-SE.",
      ["Client ignoring Min-SE in the 422", "hard-coded Session-Expires"],
      "Read Min-SE from the 422 and retry with at least that value.",
      ["RFC4028#6", "RFC4028#7.2"], "high"),
@@ -913,7 +930,8 @@ CHECKS: list[tuple] = [
      "Refer-Sub: false (RFC 4488: no implicit subscription) or the capture ends within two "
      "seconds of it.",
      ["Transferee does not implement the implicit subscription", "NOTIFY blocked by an intermediary"],
-     "The transferee must send an immediate NOTIFY (100 Trying sipfrag) and a final one with the outcome.",
+     "The transferee must send an immediate NOTIFY (100 Trying sipfrag) and a final one "
+     "with the outcome, unless both sides agreed to Refer-Sub: false (RFC 4488).",
      ["RFC3515#2.4.4", "RFC3515#2.4.5"], "high"),
 
     ("SIP-REPLACES-NO-DIALOG", "signalling", "major",
@@ -944,7 +962,8 @@ CHECKS: list[tuple] = [
      "asymmetric ports are not mistaken for silence; held calls are not checked.",
      ["NAT with no symmetric RTP or latching on one side",
       "asymmetric firewall rules", "one side answered with a private or wrong address"],
-     "Compare each side's advertised media address with the source address of the RTP actually received.",
+     "Compare each side's advertised media address with the source address of the RTP "
+     "actually received, and check that the relay or SBC latches onto that source.",
      ["RFC3550#3", "RFC3264#5.1"], "high"),
 
     ("RTP-PAYLOAD-NOT-NEGOTIATED", "media", "major",
@@ -956,7 +975,9 @@ CHECKS: list[tuple] = [
      "count.",
      ["Sender ignoring the answer", "payload renumbering by an SBC that did not rewrite the RTP",
       "dynamic payload type collision"],
-     "Only send payload types present in the answer; check dynamic payload numbering (96-127) on both legs.",
+     "Only send payload types the session description declares: the offerer with the "
+     "answer's numbers, the answerer with the offer's (RFC 3264 section 6.1). Check "
+     "dynamic numbering (96-127) on both legs of an SBC.",
      ["RFC3550#5.1", "RFC3264#6.1"], "high"),
 
     ("RTP-SSRC-CHANGE", "media", "minor",
@@ -985,7 +1006,8 @@ CHECKS: list[tuple] = [
      "than five times the usual one, or backwards (modulo 2^32), without the marker bit "
      "that starts a talkspurt. RFC 4733 event packets, which hold their timestamp, are "
      "left out.",
-     ["Encoder restart", "media path switch", "comfort-noise or DTMF interleaving handled badly"],
+     ["Encoder restart", "media path switch",
+      "a sender resuming after silence suppression without setting the marker bit"],
      "Compare the timestamp delta with ptime multiplied by the clock rate for that payload.",
      ["RFC3550#5.1"], "medium"),
 
@@ -1080,7 +1102,8 @@ CHECKS: list[tuple] = [
     ("SIP-REQUIRE-UNSUPPORTED", "interop", "major",
      "Request required an option tag the peer does not support",
      "420 Bad Extension, and the request fails unless it is retried without the tag.",
-     "A 420 response, with the offending tags named in Unsupported or in the request's Require.",
+     "A 420 response, with the offending tags named in Unsupported or in the request's "
+     "Require. A 420 naming only 100rel is left to SIP-100REL-UNSUPPORTED.",
      ["100rel, timer or precondition demanded of a peer that lacks it",
       "an SBC that forwards Require but does not implement the extension",
       "Require used where Supported was meant"],
@@ -1091,7 +1114,8 @@ CHECKS: list[tuple] = [
     ("SIP-RSEQ-MISSING", "signalling", "major",
      "Reliable provisional sent without RSeq",
      "The provisional response repeats every 500 ms, doubling, and the call fails at ~32 s.",
-     "A non-100 provisional carrying Require: 100rel but no RSeq header.",
+     "A non-100 provisional carrying Require: 100rel but no RSeq header; once per "
+     "response, not per retransmission of it.",
      ["A stack that advertises 100rel but does not implement the sequence numbering",
       "an SBC copying Require onto a response it generated itself",
       "header rewriting that drops RSeq"],
@@ -1117,7 +1141,7 @@ CHECKS: list[tuple] = [
      "Two reliable provisionals from one UAS (same To tag) in one INVITE transaction whose "
      "RSeq values differ by more than one. A forking proxy relays several UASs' "
      "provisionals on one branch, each numbering its own.",
-     ["Independent counters per response type", "a proxy merging forked branches",
+     ["Independent counters per response type",
       "an SBC regenerating provisionals with its own numbering"],
      "Each subsequent reliable provisional for the same request must increase RSeq by exactly "
      "one, so the UAC can tell whether it has missed one.",
@@ -1254,7 +1278,8 @@ CHECKS: list[tuple] = [
      "No DTLS handshake: both ends wait for the other, or both send ClientHello; no SRTP keys, no audio.",
      "An answer with a=setup:actpass, an answer role that does not complement the offer's "
      "(active with active, passive with passive), or holdconn on either side, which RFC "
-     "8842 section 5.1 forbids for DTLS although RFC 4145 allows it for TCP.",
+     "8842 section 5.1 forbids for DTLS although RFC 4145 allows it for TCP. A bundled m= "
+     "section without its own a=setup takes the BUNDLE-tagged section's (RFC 9143).",
      ["gateway echoing the offer's setup value", "B2BUA bridging two DTLS legs without fixing roles",
       "an SDP stack reusing its TCP setup logic, where holdconn is a valid way to pause"],
      "The answerer must choose active or passive; actpass belongs only in an offer. Never "
@@ -1264,8 +1289,9 @@ CHECKS: list[tuple] = [
     ("SDP-DTLS-FINGERPRINT-MISSING", "webrtc", "critical",
      "DTLS media without a certificate fingerprint",
      "The DTLS handshake fails or the peer refuses media from an unauthenticated certificate.",
-     "A non-rejected media section with a TLS/DTLS transport (UDP/TLS/RTP/SAVPF, UDP/DTLS/SCTP ...) and no "
-     "a=fingerprint at media or session level.",
+     "A non-rejected media section with a TLS/DTLS transport (UDP/TLS/RTP/SAVPF, "
+     "UDP/DTLS/SCTP ...) and no a=fingerprint at media or session level, nor in the "
+     "BUNDLE-tagged section of its group.",
      ["SBC stripping attributes it does not know", "SDES-only endpoint answering a DTLS offer"],
      "Add a=fingerprint to every DTLS offer and answer.",
      ["RFC8122#5", "RFC8842#5.3", "RFC5763#5"], "high"),
@@ -1348,8 +1374,9 @@ CHECKS: list[tuple] = [
     ("SIP-IDENTITY-STALE", "identity", "major",
      "Signed request older than the verifier's freshness window",
      "Calls rejected with 403 (stale Date) or shown as unverified, typically after long transit or clock drift.",
-     "The PASSporT iat and the Date header more than 60 s apart, or, in a capture with wall-clock time, "
-     "the request seen more than 60 s after its Date.",
+     "The PASSporT iat and the Date header more than 60 s apart, or, in a capture with "
+     "wall-clock time, the request seen more than 60 s after its Date. A retransmitted "
+     "request counts once.",
      ["signer's clock wrong", "request queued or retried long after signing", "Date rewritten by an intermediary"],
      "Synchronise clocks (NTP) at the signer; sign as late as possible before sending.",
      ["RFC8224#6.2", "RFC8224#6.2.2"], "high"),
@@ -1357,8 +1384,9 @@ CHECKS: list[tuple] = [
     ("SIP-IDENTITY-TN-MISMATCH", "identity", "major",
      "PASSporT signs numbers the request does not carry",
      "Verification fails: the call is shown unverified or rejected with 438.",
-     "The orig tn matches neither From nor P-Asserted-Identity, or no dest tn matches To or the "
-     "Request-URI (digits compared after removing visual separators).",
+     "The orig tn matches neither From nor P-Asserted-Identity, or no dest tn matches To "
+     "or the Request-URI (digits compared after removing visual separators). A "
+     "retransmitted request counts once.",
      ["number not canonicalized to E.164 before signing", "From rewritten after signing (diversion, SBC)"],
      "Canonicalize to E.164 before signing, and sign after the last number rewrite.",
      ["RFC8224#4.1", "RFC8224#8.3"], "high"),
@@ -1366,7 +1394,8 @@ CHECKS: list[tuple] = [
     ("SIP-IDENTITY-REJECTED", "identity", "major",
      "Verification service rejected the request",
      "Call fails with 428, 436, 437, 438, or 403 citing a stale Date.",
-     "A response with one of the codes a STIR verification service uses for failures.",
+     "A response with one of the codes a STIR verification service uses for failures; a "
+     "retransmission, or the same response on two hops, counts once.",
      ["no Identity header where policy requires one (428)", "certificate URL unreachable (436)",
       "certificate not trusted (437)", "signature invalid (438)"],
      "Map the code to its cause; for 436 fetch the info= URL yourself, for 438 check SIP-IDENTITY-TN-MISMATCH.",
@@ -1397,10 +1426,12 @@ CHECKS: list[tuple] = [
      "ACK that does not match the INVITE it acknowledges",
      "The UAS keeps retransmitting its error response until Timer H fires, about 32 seconds; "
      "the caller sees the failure but the callee's side looks hung.",
-     "An ACK for a non-2xx whose Call-ID, From, Request-URI, CSeq number or Via differ from the "
-     "INVITE, or whose To tag differs from the response; an ACK whose branch matches no INVITE "
-     "but whose CSeq does; Require in an ACK for a non-2xx, or new Require values in an ACK for "
-     "a 2xx.",
+     "An ACK for a non-2xx whose Call-ID, From, Request-URI, CSeq number or Via differ "
+     "from the INVITE, or whose To tag differs from the response; an ACK whose branch "
+     "matches no INVITE but whose CSeq does; Require in an ACK for a non-2xx, or new "
+     "Require values in an ACK for a 2xx. An ACK is matched to the INVITE that has a "
+     "final with its To tag, so in a forked call the 2xx ACK is not held against a fork "
+     "that failed.",
      ["a B2BUA building the ACK from its own leg's state", "an SBC rewriting the Request-URI "
       "of the ACK but not of the INVITE", "a UAC incrementing CSeq for the ACK"],
      "The client transaction must build the ACK for a non-2xx from the INVITE itself: same "
@@ -1438,8 +1469,9 @@ CHECKS: list[tuple] = [
      "Registrations rejected with 400, bindings removed unexpectedly, or a UA that does not "
      "know which bindings it holds.",
      "A REGISTER Request-URI with a user part; Contact: * together with other contacts or "
-     "without Expires: 0; Record-Route in a response to REGISTER; a 200 to a REGISTER that "
-     "added a binding with no Contact, or a Contact without an expires parameter.",
+     "without Expires: 0; Record-Route in a response to REGISTER; a 200 to a REGISTER "
+     "that added a binding (a contact whose own expires, else Expires, is not 0) with no "
+     "Contact, or a Contact without an expires parameter.",
      ["provisioning that copies the AOR into the registrar URI", "a registrar answering "
       "from a generic template", "a proxy Record-Routing REGISTER"],
      "Send REGISTER to sip:domain; use Contact: * only alone with Expires: 0; list every "
@@ -1470,7 +1502,9 @@ CHECKS: list[tuple] = [
      "-neighbor, max-red) may differ.",
      ["a gateway that always answers its own AMR profile",
       "an SBC transcoding one leg and not rewriting the fmtp"],
-     "Answer with the offer's AMR parameters unchanged, or remove the payload type.",
+     "Answer with the offer's octet-align, crc, robust-sorting, interleaving, channel "
+     "count and mode-set unchanged, or remove the payload type. mode-change-capability, "
+     "mode-change-neighbor and max-red describe the answerer itself and may differ.",
      ["RFC4867#8.3.1"], "high"),
 
     ("SDP-CRYPTO-INVALID", "media", "major",
@@ -1482,8 +1516,9 @@ CHECKS: list[tuple] = [
      "both as alternatives).",
      ["an SBC adding its own crypto lines to the offer", "an answerer echoing all offered "
       "lines"],
-     "Give each offered crypto line its own tag; answer with exactly one, using the offered "
-     "tag and suite.",
+     "Give each offered crypto line its own tag; answer with exactly one, using the "
+     "offered tag and suite. An offer may carry SDES next to k= or a=keymgt; the answer "
+     "keeps one of them.",
      ["RFC4568#5.1.1", "RFC4568#5.1.2", "RFC4568#7.5"], "high"),
 
     ("SDP-CODEC-UNREGISTERED", "registry", "minor",
@@ -1498,7 +1533,9 @@ CHECKS: list[tuple] = [
      "use without registration (analyzer.registry VENDOR) are not reported.",
      ["vendor spellings such as G729a or G.722", "opus written with its sampling rate",
       "G722/16000 instead of G722/8000"],
-     "Use the registered name and clock rate; express codec options in a=fmtp.",
+     "Use the registered name and clock rate; express codec options in a=fmtp. Where the "
+     "format allows other rates (G7221 at 32000, L16 at any rate) the registry's rate is "
+     "only the usual one and nothing is reported.",
      ["RFC8866#6.6", "RFC3551#3", "RFC7587#7"], "high"),
 
     ("SDP-OFFER-WHILE-PENDING", "media", "major",
@@ -1584,9 +1621,10 @@ CHECKS: list[tuple] = [
      "BYE from the callee on an early dialog or before the ACK",
      "Calls cut off right after answer, or a 481 to the BYE; the caller may never see the "
      "call as ended.",
-     "A BYE from the callee's side (its From tag is the dialog's callee tag) before any 2xx, "
-     "or after the 2xx but before the ACK and before the 2xx transaction could have timed out "
-     "(32 seconds).",
+     "A BYE from the callee's side (its From tag is the dialog's callee tag) before any "
+     "2xx, or after the 2xx but before the ACK and before the 2xx transaction could have "
+     "timed out (32 seconds). Dialogs whose forming INVITE is not in the capture are "
+     "skipped.",
      ["a UAS hanging up immediately after answering (auto-answer, IVR)",
       "an application server sending BYE instead of a final response"],
      "On an early dialog answer the INVITE with a final response; after 2xx wait for the ACK "

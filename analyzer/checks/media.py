@@ -36,9 +36,8 @@ def answer_missing(ctx: Context) -> Iterable[Finding]:
             for ex in d.exchanges:
                 if ex.complete or ex.offer is not d.invite:
                     continue
-                txn = next(
-                    (t for t in call.invite_transactions if t.request is d.invite), None
-                )
+                txn = next((t for t in call.invite_transactions if t.request is d.invite),
+                           None)
                 if txn is None or not any(200 <= (r.status or 0) < 300 for r in txn.finals):
                     continue  # refused or challenged: no answer is owed
                 yield finding(
@@ -292,10 +291,7 @@ def dtmf_mismatch(ctx: Context) -> Iterable[Finding]:
                     "SDP-DTMF-MISMATCH", call,
                     f"the offer negotiates RFC 4733 DTMF (telephone-event payload "
                     f"{', '.join(str(p) for p in sorted(op))}) but the answer does not; "
-                    f"DTMF will have to go inband or via INFO",
-                    ex.offer,
-                    ex.answer,
-                )
+                    f"DTMF will have to go inband or via INFO", ex.offer, ex.answer)
             # Different numbers on the two sides are not a disagreement: each end sends
             # with the number the other declared (RFC 3264 section 6.1), and both
             # have an rtpmap for it.
@@ -384,10 +380,8 @@ def rtp_one_way(ctx: Context) -> Iterable[Finding]:
                 continue
             ex = d.negotiated
             om, am = ex.offer_sdp.audio(), ex.answer_sdp.audio()
-            if (
-                ex.offer_sdp.direction_for(om) != "sendrecv"
-                or ex.answer_sdp.direction_for(am) != "sendrecv"
-            ):
+            if (ex.offer_sdp.direction_for(om) != "sendrecv"
+                    or ex.answer_sdp.direction_for(am) != "sendrecv"):
                 continue  # on hold or one-way by agreement
             # A side speaks if RTP comes from its address, or if RTP reaches the other
             # side at all: senders behind NAT, SBCs that latch and gateways that send
@@ -422,14 +416,8 @@ def rtp_payload_not_negotiated(ctx: Context) -> Iterable[Finding]:
             # dialog, on any m= line: the answerer sends with the offer's numbers and
             # the offerer with the answer's (RFC 3264 section 6.1), the codec may have
             # changed in a re-INVITE, and BUNDLE carries every m= line on one port.
-            allowed = {
-                pt
-                for e in d.exchanges
-                for sdp in (e.offer_sdp, e.answer_sdp)
-                if sdp is not None
-                for md in sdp.media
-                for pt in md.payload_types
-            }
+            allowed = {pt for e in d.exchanges for sdp in (e.offer_sdp, e.answer_sdp)
+                       if sdp is not None for md in sdp.media for pt in md.payload_types}
             if not allowed:
                 continue
             for a, p, _, who in _endpoints(d):
@@ -457,11 +445,8 @@ def rtp_ssrc_change(ctx: Context) -> Iterable[Finding]:
         # A change is one stream ending and another taking over within a moment.
         # Overlapping SSRCs are multiplexing (BUNDLE carries audio and video on one
         # 5-tuple); a long pause between them is another call reusing the ports.
-        handover = [
-            (a, b)
-            for a, b in zip(streams, streams[1:], strict=False)
-            if a.end - 0.1 <= b.start <= a.end + 2.0
-        ]
+        handover = [(a, b) for a, b in zip(streams, streams[1:], strict=False)
+                    if a.end - 0.1 <= b.start <= a.end + 2.0]
         if not handover:
             continue
         streams = [handover[0][0]] + [b for _, b in handover]

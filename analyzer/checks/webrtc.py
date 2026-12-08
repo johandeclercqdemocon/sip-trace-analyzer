@@ -137,13 +137,9 @@ def dtls_fingerprint_missing(ctx: Context) -> Iterable[Finding]:
     """RFC 8122 section 5: endpoints MUST provide a certificate fingerprint for TLS/DTLS media."""
     for call in ctx.calls:
         for msg, sdp, role in _bodies(call):
-            bare = [
-                f"m={md.kind} {md.proto}"
-                for md in sdp.media
-                if not md.is_disabled
-                and _is_dtls(md)
-                and _bundled_attr(sdp, md, "fingerprint") is None
-            ]
+            bare = [f"m={md.kind} {md.proto}" for md in sdp.media
+                    if not md.is_disabled and _is_dtls(md)
+                    and _bundled_attr(sdp, md, "fingerprint") is None]
             if bare:
                 yield finding("SDP-DTLS-FINGERPRINT-MISSING", call,
                               f"the {role} ({_who(msg)}) uses DTLS but carries no a=fingerprint "

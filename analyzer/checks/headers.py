@@ -56,20 +56,12 @@ def missing(m: Message, request: Message | None = None) -> list[headertables.Req
         if m.has(r.header) or _covered(r, method):
             continue
         # A 2xx to a REFER inside a dialog forms no dialog, so it owes no Contact.
-        if (
-            not m.is_request
-            and r.header == "Contact"
-            and r.method == "REFER"
-            and request is not None
-            and request.to.tag
-        ):
+        if (not m.is_request and r.header == "Contact" and r.method == "REFER"
+                and request is not None and request.to.tag):
             continue
         # A 415 refusing an encoding or a language lists those instead of Accept.
-        if (
-            r.header == "Accept"
-            and r.codes == "415"
-            and (m.has("accept-encoding") or m.has("accept-language"))
-        ):
+        if (r.header == "Accept" and r.codes == "415"
+                and (m.has("accept-encoding") or m.has("accept-language"))):
             continue
         out.append(r)
     return out

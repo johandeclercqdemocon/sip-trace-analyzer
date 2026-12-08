@@ -335,6 +335,12 @@ The ones that matter most in practice:
 - **RTP** — no stream despite a completed negotiation, one-way audio, unnegotiated
   payload types, SSRC changes, sequence gaps, timestamp jumps, absent RTCP, high jitter.
 
+None of them reports ordinary network behaviour: a retransmission is one event, an SBC
+keeping the Call-ID and tags on both legs is not CSeq reuse, NAT traversal that works
+(latching, rport, outbound) is not a fault, a capture that ends early proves nothing,
+and RTP is measured with wrap-around sequence numbers and the stream's own clock rate.
+The full list of these rules is at the top of [docs/checks.md](docs/checks.md).
+
 - **Registry** — values the IANA registries do not hold: SDP attributes (and attributes
   at a level their registration does not allow), m= protocols, b= types, rtcp-fb values,
   header-extension URIs, group semantics, SIP option tags, event packages and URI
