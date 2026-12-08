@@ -562,6 +562,48 @@ def test_every_check_id_exists_in_the_knowledge_base():
     assert not unknown, f"checks with no catalog entry: {sorted(unknown)}"
 
 
+def test_reload_keeps_reviewed_notes_and_candidates():
+    """make load replaces curated knowledge, never what a human reviewed.
+
+    It used to TRUNCATE kb_note ... CASCADE, which deleted approved notes and, through
+    the foreign key, every kb_fact_candidate. Runs the loader inside a transaction that
+    is rolled back, so the developer's knowledge base is left exactly as it was.
+    """
+    requires_knowledge_base()
+    import psycopg
+
+    from analyzer.report import DSN
+    sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "ingest"))
+    import curated
+    import load_protocol
+
+    with psycopg.connect(DSN) as conn, conn.cursor() as cur:
+        try:
+            cur.execute("INSERT INTO consultation (model) VALUES ('test') RETURNING id")
+            consult = cur.fetchone()[0]
+            cur.execute("INSERT INTO kb_note (topic, note, rfc_refs, source)"
+                        " VALUES ('test', 'reviewed fact', '{RFC3261#13.2.2.4}',"
+                        " 'anthropic:test (reviewed)') RETURNING id")
+            note = cur.fetchone()[0]
+            cur.execute("INSERT INTO kb_fact_candidate (consultation_id, topic, fact,"
+                        " status, kb_note_id) VALUES (%s, 'test', 'reviewed fact',"
+                        " 'approved', %s), (%s, 'test', 'pending fact', 'pending', NULL)",
+                        (consult, note, consult))
+
+            for _ in range(2):                    # a second reload must not duplicate
+                load_protocol.load(cur)
+
+            cur.execute("SELECT note, curated FROM kb_note WHERE id = %s", (note,))
+            assert cur.fetchone() == ("reviewed fact", False)
+            cur.execute("SELECT count(*) FROM kb_note WHERE curated")
+            assert cur.fetchone()[0] == len(curated.NOTES)
+            cur.execute("SELECT status, kb_note_id FROM kb_fact_candidate"
+                        " WHERE consultation_id = %s ORDER BY id", (consult,))
+            assert cur.fetchall() == [("approved", note), ("pending", None)]
+        finally:
+            conn.rollback()
+
+
 def test_call_id_groups_are_classified_by_kind():
     """A Call-ID group is not a call: only the INVITE dialog counts as one."""
     path, _ = scenarios.busy_trunk()

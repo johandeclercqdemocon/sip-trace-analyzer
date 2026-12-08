@@ -177,17 +177,19 @@ outlives the container itself.
 | host reboot | survives |
 | `docker compose down -v` | **destroyed** |
 | `./rebuild.sh --wipe` | **destroyed** - it runs `down -v` |
-| `./rebuild.sh` without `--wipe` | volume kept; the loaders `TRUNCATE` and reload |
+| `make load` (or `./rebuild.sh` without `--wipe`) | volume kept; the loaders replace the generated knowledge, reviewed notes and uploads are untouched |
 
 **Editing `db/schema.sql` requires `--wipe`.** The file is mounted into
 `/docker-entrypoint-initdb.d/`, and Postgres only runs that directory when the data
 directory is empty. Without a wipe the old schema stays in place and the loaders fail
 against it.
 
-Losing the volume costs nothing but a few seconds. The RFCs and IANA registries are on
-disk under `rfc/` and `iana/`, and every row is regenerated from them - nothing in the
-database is hand-entered state. The curated knowledge lives in `ingest/curated.py`,
-under version control rather than in the volume.
+The knowledge base costs nothing to lose: the RFCs and IANA registries are on disk under
+`rfc/` and `iana/`, the curated knowledge lives in `ingest/curated.py` under version
+control, and every one of those rows is regenerated from them. Three things exist only
+in the volume: uploaded traces, consultations, and the review state of the Consult
+facts — the candidates, and the notes you approved from them (`kb_note` rows with
+`curated = FALSE`). A reload leaves all three alone; `down -v` does not.
 
 ## Citation integrity
 

@@ -130,12 +130,16 @@ CREATE TABLE diagnostic_check (
 CREATE INDEX diagnostic_check_cat ON diagnostic_check (category);
 
 -- Free-text notes that don't fit elsewhere (interop lore, vendor quirks).
+-- Two kinds share this table: curated notes, regenerated from ingest/curated.py on
+-- every load, and reviewed notes, promoted from kb_fact_candidate by a human. The
+-- loader replaces only the curated ones; reviewed notes exist nowhere else.
 CREATE TABLE kb_note (
     id          SERIAL PRIMARY KEY,
     topic       TEXT NOT NULL,
     note        TEXT NOT NULL,
     rfc_refs    TEXT[] DEFAULT '{}',
-    source      TEXT
+    source      TEXT,
+    curated     BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- ---------------------------------------------------------------- uploaded traces

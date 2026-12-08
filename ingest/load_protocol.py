@@ -143,7 +143,8 @@ def load_checks(cur) -> None:
         )
     for topic, note, refs, source in curated.NOTES:
         cur.execute(
-            "INSERT INTO kb_note (topic, note, rfc_refs, source) VALUES (%s,%s,%s,%s)",
+            "INSERT INTO kb_note (topic, note, rfc_refs, source, curated)"
+            " VALUES (%s,%s,%s,%s,TRUE)",
             (topic, note, refs, source),
         )
 
@@ -169,31 +170,47 @@ def validate_citations(cur) -> list[str]:
     return bad
 
 
+TABLES = ("response_code", "sip_method", "header_field", "header_usage", "timer",
+          "diagnostic_check", "kb_note")
+
+
+def load(cur) -> list[str]:
+    """Replace everything this loader owns, in the caller's transaction.
+
+    Returns the unresolved citations. kb_note is not truncated: it also holds the
+    notes a human approved from kb_fact_candidate, which exist nowhere else, and a
+    TRUNCATE ... CASCADE on it would empty kb_fact_candidate too. Only the curated
+    rows are replaced.
+    """
+    cur.execute("TRUNCATE response_code, sip_method, header_field, header_usage,"
+                " timer, diagnostic_check RESTART IDENTITY CASCADE")
+    cur.execute("DELETE FROM kb_note WHERE curated")
+    cur.execute("SELECT number FROM rfc")
+    corpus = {r[0] for r in cur.fetchall()}
+    if not corpus:
+        sys.exit("rfc table is empty - run load_rfcs.py first")
+
+    load_response_codes(cur, corpus)
+    load_methods(cur, corpus)
+    load_headers(cur, corpus)
+    load_header_usage(cur)
+    load_timers(cur)
+    load_checks(cur)
+    return validate_citations(cur)
+
+
 def main() -> None:
     with psycopg.connect(DSN) as conn, conn.cursor() as cur:
-        cur.execute("TRUNCATE response_code, sip_method, header_field, header_usage,"
-                    " timer, diagnostic_check, kb_note RESTART IDENTITY CASCADE")
-        cur.execute("SELECT number FROM rfc")
-        corpus = {r[0] for r in cur.fetchall()}
-        if not corpus:
-            sys.exit("rfc table is empty - run load_rfcs.py first")
-
-        load_response_codes(cur, corpus)
-        load_methods(cur, corpus)
-        load_headers(cur, corpus)
-        load_header_usage(cur)
-        load_timers(cur)
-        load_checks(cur)
-
-        bad = validate_citations(cur)
+        bad = load(cur)
         for line in bad:
             print(f"  UNRESOLVED  {line}")
         conn.commit()
 
-        for table in ("response_code", "sip_method", "header_field", "header_usage",
-                      "timer", "diagnostic_check", "kb_note"):
+        for table in TABLES:
             cur.execute(f"SELECT count(*) FROM {table}")
             print(f"{table:<18} {cur.fetchone()[0]:>5}")
+        cur.execute("SELECT count(*) FROM kb_note WHERE NOT curated")
+        print(f"{'  of which reviewed':<18} {cur.fetchone()[0]:>5}")
         print(f"\n{len(bad)} unresolved citation(s)")
 
 
